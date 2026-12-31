@@ -133,7 +133,7 @@ let LIB = null, libStats = null, pathOf = new Map(), libRev = 0, config = LS.get
 function useLibrary(data) {
   const p = new Map(); for (const t of data.tracks) if (t.op) p.set(t.i, t.op);
   pathOf = p;
-  libStats = { ...(data.stats || {}), scannedAt: data.scannedAt, rev: ++libRev };
+  libStats = { ...(data.stats || {}), artists: data.artists?.length || new Set((data.tracks || []).map((t) => t.aa || t.a)).size, scannedAt: data.scannedAt, rev: ++libRev };
   LIB = JSON.stringify(data);
 }
 
@@ -348,82 +348,226 @@ function rescan() {
 }
 
 // ------------------------------------------------------------------ screens shown before the app
-function screen(html) { let el = $('#phone-gate'); if (!el) { el = document.createElement('div'); el.id = 'phone-gate'; el.setAttribute('role', 'main'); document.body.appendChild(el); } el.innerHTML = `<div class="pg-in"><div class="pg-logo" aria-hidden="true"></div>${html}</div>`; el.querySelector('h1,h2,button')?.focus?.(); return el; }
+const MS_LOGO = '<svg width="18" height="18" viewBox="0 0 21 21" aria-hidden="true"><path fill="#f25022" d="M0 0h10v10H0z"/><path fill="#7fba00" d="M11 0h10v10H11z"/><path fill="#00a4ef" d="M0 11h10v10H0z"/><path fill="#ffb900" d="M11 11h10v10H11z"/></svg>';
+function screen(html, cls = '') {
+  let el = $('#phone-gate');
+  if (!el) { el = document.createElement('div'); el.id = 'phone-gate'; el.setAttribute('role', 'main'); document.body.appendChild(el); }
+  el.className = 'x ' + cls;
+  el.innerHTML = `<div class="x-blobs" aria-hidden="true"><i></i><i></i><i></i></div><div class="pg-in">${html}</div>`;
+  el.querySelector('h1,h2,button')?.focus?.({ preventScroll: true });
+  return el;
+}
+// the welcome page's picture: a record, three album covers and a little Now Playing card, all drawn in CSS
+const HERO_ART = `<div class="x-art" aria-hidden="true">
+  <div class="x-vinyl"><span class="pg-logo"></span></div>
+  <div class="x-cover c1"><b>Late Night<br>Drive</b></div>
+  <div class="x-cover c2"><b>Sunday<br>Records</b></div>
+  <div class="x-cover c3"><b>Kitchen<br>Dance Party</b></div>
+  <div class="x-np"><div class="x-eq"><i></i><i></i><i></i><i></i></div><div><b>The one you sing in the shower</b><span>Your library · 🎤 lyrics on</span></div></div>
+</div>`;
 function welcome(msg = '') {
-  const el = screen(`<h1 tabindex="-1">Amber</h1><p>Your own music, beautifully. Stream the songs in your OneDrive on your phone, computer or Mac, with lyrics, mixes and radio.</p>
-    <button class="pg-btn" id="pg-ms">Sign in with Microsoft (OneDrive)</button>
-    <button class="pg-btn pg-ghost" disabled aria-disabled="true">Google Drive — coming soon</button>
-    ${msg ? `<p class="pg-err" role="alert">${esc(msg)}</p>` : ''}
-    <p class="pg-small">Amber reads your music files and keeps its own data (your library, likes and playlists) in one folder of your OneDrive: Apps/Amber. There’s no Amber server: nothing goes anywhere else, and Amber never changes or deletes your music.</p>`);
+  const iosTab = installKind() === 'ios';
+  const el = screen(`<div class="x-hero">
+    <div class="x-copy">
+      <div class="x-brand"><span class="pg-logo" aria-hidden="true"></span>Amber</div>
+      <h1 tabindex="-1">Your music.<br><em>Actually yours.</em></h1>
+      <p class="x-lede">Streaming apps rent you songs. Amber plays the ones you already own, straight from your OneDrive, with synced lyrics, mixes and radio. 🎧</p>
+      <div class="x-cta">
+        <button class="x-btn x-primary" id="pg-ms">${MS_LOGO}<span>Sign in with Microsoft</span></button>
+        <button class="x-btn x-ghost" disabled aria-disabled="true">Google Drive · coming soon 🚧</button>
+      </div>
+      ${msg ? `<p class="pg-err" role="alert">⚠️ ${esc(msg)}</p>` : ''}
+      ${iosTab ? `<button class="x-link" data-x-install>📲 On iPhone? Add Amber to your Home Screen first, then sign in there. Saves you doing it twice.</button>` : ''}
+      <ul class="x-feats" aria-label="What you get">
+        <li><span aria-hidden="true">🎤</span> Lyrics that keep up</li><li><span aria-hidden="true">📻</span> Radio from any song</li>
+        <li><span aria-hidden="true">🔀</span> Mixes that don’t reshuffle on you</li><li><span aria-hidden="true">📴</span> Plays offline</li><li><span aria-hidden="true">💸</span> No ads, no subscription</li>
+      </ul>
+      <details class="x-fine"><summary>🔒 The fine print (it’s short, promise)</summary><p>There’s no Amber server, so there’s nowhere for your stuff to leak to. Your music streams straight from your OneDrive to this device. Amber only <b>reads</b> your music, never changes or deletes it, and keeps its own notes (your library, likes and playlists) in one folder of your OneDrive called Apps/Amber.</p></details>
+    </div>
+    ${HERO_ART}
+  </div>`, 'x-welcome');
   el.querySelector('#pg-ms').addEventListener('click', () => signIn(false));
 }
-function loadingScreen(text, pct, sub = '') {
-  screen(`<h1 tabindex="-1">Amber</h1><p aria-live="polite">${esc(text)}</p>${pct != null ? `<div class="pg-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct * 100)}"><i style="width:${Math.round(pct * 100)}%"></i></div>` : '<div class="pg-spin" aria-hidden="true"></div>'}${sub ? `<p class="pg-small">${esc(sub)}</p>` : ''}`);
+// progress screens update in place, so the record keeps spinning and screen readers aren't re-read the page
+const TIPS = ['Tap ♥ on anything and it follows you to every device.', 'Mixes keep their order until you hit refresh. No surprise reshuffles.',
+  'Download a playlist and it plays on a plane ✈️', '“Surprise Me” picks one song from your whole library. Feeling brave?',
+  'Song radio finds songs in your library that sound like the one you love.', 'Lyrics light up in time with the song 🎤 Karaoke rules apply.'];
+function loadingScreen(text, pct, sub = '', o = {}) {
+  let el = $('#phone-gate.x-load');
+  if (!el) {
+    el = screen(`<div class="x-loadbox">
+      <div class="x-vinyl big" aria-hidden="true"><span class="pg-logo"></span></div>
+      ${o.step ? `<p class="x-step">${esc(o.step)}</p>` : ''}
+      <h1 tabindex="-1" class="x-ltitle">${esc(o.title || 'Amber')}</h1>
+      <p class="x-phase" aria-live="polite"></p>
+      <div class="pg-bar" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+      <p class="x-sub"></p>
+      <p class="x-tip" aria-hidden="true"></p>
+    </div>`, 'x-load');
+  }
+  const q = (s) => el.querySelector(s);
+  if (q('.x-phase').textContent !== text) q('.x-phase').textContent = text;
+  const bar = q('.pg-bar');
+  bar.hidden = pct == null;
+  if (pct != null) { bar.setAttribute('aria-valuenow', Math.round(pct * 100)); bar.firstChild.style.width = Math.max(2, Math.round(pct * 100)) + '%'; }
+  q('.x-sub').textContent = sub;
+  q('.x-tip').textContent = o.tips ? '💡 ' + TIPS[Math.floor(Date.now() / 7000) % TIPS.length] : '';
 }
 // choose where your music is
 async function folderPicker() {
   return new Promise((done) => {
     let stack = [{ id: null, path: '', name: 'OneDrive' }];
     const chosen = new Map((config?.folders || []).filter((f) => f.id).map((f) => [f.id, f]));
+    const goLabel = () => chosen.size ? `Let’s go with ${chosen.size} folder${chosen.size === 1 ? '' : 's'} →` : 'Tick a folder to start';
     const render = async () => {
       const cur = stack[stack.length - 1];
-      const el = screen(`<h2 tabindex="-1" style="margin:0">Where’s your music?</h2><p>Pick the folders that have your songs. Amber looks inside every folder within them.</p>
+      const el = screen(`<div class="x-picker">
+        <p class="x-step">Step 1 of 2</p>
+        <h2 tabindex="-1">Where do you keep the good stuff? 🎶</h2>
+        <p class="x-lede">Tick the folders with your music. Amber peeks inside every folder within them, so no need to tidy up first.</p>
+        <nav class="x-crumbs" aria-label="Folder path">${stack.map((f, i) => i === stack.length - 1 ? `<span aria-current="location">${i ? '' : '☁️ '}${esc(f.name)}</span>` : `<button data-crumb="${i}">${i ? '' : '☁️ '}${esc(f.name)}</button><span aria-hidden="true">›</span>`).join('')}</nav>
         <div class="pg-list" id="pg-list" aria-busy="true"><div class="pg-spin" aria-hidden="true"></div></div>
-        <button class="pg-btn" id="pg-go" ${chosen.size ? '' : 'disabled'}>Use ${chosen.size ? `${chosen.size} folder${chosen.size === 1 ? '' : 's'}` : 'the chosen folders'}</button>
-        <button class="pg-btn pg-ghost" id="pg-all">Use my whole OneDrive instead</button>
-        <p class="pg-small">You can change this any time in Settings.</p>`);
+        <div class="x-pickfoot">
+          <button class="x-btn x-primary" id="pg-go" ${chosen.size ? '' : 'disabled'}>${goLabel()}</button>
+          <button class="x-btn x-ghost" id="pg-all">🕵️ Just search my whole OneDrive</button>
+        </div>
+        <p class="pg-small">Changed your mind later? Settings › Change folders.</p></div>`, 'x-pick');
       el.querySelector('#pg-all').onclick = () => done([{ id: null, path: '', name: 'OneDrive' }]);
       el.querySelector('#pg-go').onclick = () => done([...chosen.values()]);
-      let kids = [];
+      el.querySelector('.x-crumbs').onclick = (e) => { const c = e.target.closest('[data-crumb]'); if (c) { stack = stack.slice(0, +c.dataset.crumb + 1); render(); } };
+      let kids = [], failed = false;
       try {
         const url = cur.id ? `/me/drive/items/${cur.id}/children?$select=id,name,folder&$top=999` : '/me/drive/root/children?$select=id,name,folder&$top=999';
         const r = await graph(url); kids = ((await r.json()).value || []).filter((x) => x.folder).sort((a, b) => a.name.localeCompare(b.name));
-      } catch {}
+      } catch { failed = true; }
       const list = el.querySelector('#pg-list'); list.removeAttribute('aria-busy');
-      list.innerHTML = `${stack.length > 1 ? `<button class="pg-row pg-up" data-up>‹ Back to ${esc(stack[stack.length - 2].name)}</button>` : ''}
-        ${kids.length ? kids.map((k) => { const path = cur.path ? `${cur.path}/${k.name}` : k.name; const on = chosen.has(k.id); return `<div class="pg-row"><label><input type="checkbox" data-pick="${esc(k.id)}" data-path="${esc(path)}" data-name="${esc(k.name)}" ${on ? 'checked' : ''}> ${esc(k.name)}</label>${k.folder.childCount ? `<button class="pg-open" data-open="${esc(k.id)}" data-path="${esc(path)}" data-name="${esc(k.name)}" aria-label="Open ${esc(k.name)}">›</button>` : ''}</div>`; }).join('') : '<p class="pg-small">No folders here.</p>'}`;
-      list.onclick = (e) => {
-        const up = e.target.closest('[data-up]'); if (up) { stack.pop(); render(); return; }
-        const op = e.target.closest('[data-open]'); if (op) { stack.push({ id: op.dataset.open, path: op.dataset.path, name: op.dataset.name }); render(); }
-      };
+      const musicy = (n) => /music|musique|songs|audio|mp3|itunes|cd|album/i.test(n);
+      list.innerHTML = kids.length ? kids.map((k) => {
+        const path = cur.path ? `${cur.path}/${k.name}` : k.name, on = chosen.has(k.id);
+        return `<div class="pg-row${on ? ' on' : ''}"><label><input type="checkbox" data-pick="${esc(k.id)}" data-path="${esc(path)}" data-name="${esc(k.name)}" ${on ? 'checked' : ''}><span class="x-fold" aria-hidden="true">${musicy(k.name) ? '🎵' : '📁'}</span><span class="x-fname">${esc(k.name)}</span></label>${k.folder.childCount ? `<button class="pg-open" data-open="${esc(k.id)}" data-path="${esc(path)}" data-name="${esc(k.name)}" aria-label="Open ${esc(k.name)}">›</button>` : ''}</div>`;
+      }).join('') : `<p class="x-empty">${failed ? '😬 Couldn’t reach OneDrive. Check your connection and give it another go.<br><button class="x-btn x-ghost x-sm" data-retry style="margin-top:12px">🔄 Try again</button>' : '🦗 Nothing but crickets. No folders in here.'}</p>`;
+      list.onclick = (e) => { if (e.target.closest('[data-retry]')) { render(); return; } const op = e.target.closest('[data-open]'); if (op) { stack.push({ id: op.dataset.open, path: op.dataset.path, name: op.dataset.name }); render(); } };
       list.onchange = (e) => {
         const cb = e.target.closest('[data-pick]'); if (!cb) return;
         if (cb.checked) chosen.set(cb.dataset.pick, { id: cb.dataset.pick, path: cb.dataset.path, name: cb.dataset.name }); else chosen.delete(cb.dataset.pick);
-        const go = el.querySelector('#pg-go'); go.disabled = !chosen.size; go.textContent = chosen.size ? `Use ${chosen.size} folder${chosen.size === 1 ? '' : 's'}` : 'Use the chosen folders';
+        cb.closest('.pg-row').classList.toggle('on', cb.checked);
+        const go = el.querySelector('#pg-go'); go.disabled = !chosen.size; go.textContent = goLabel();
       };
     };
     render();
   });
 }
-const PHASE = { finding: 'Finding your songs', reading: 'Reading your songs', organizing: 'Sorting artists and albums', artwork: 'Getting album covers', done: 'Done' };
+const PHASE = { finding: '🔍 Rummaging through your folders', reading: '📖 Reading the liner notes', organizing: '🗂️ Alphabetising like a record-store clerk', artwork: '🖼️ Dusting off the album covers', done: '✨ Done' };
 function scanScreen(p, t0) {
   const pct = p.total ? p.done / p.total : null;
-  let sub = p.phase === 'finding' ? `${p.done.toLocaleString()} files so far` : p.total ? `${p.done.toLocaleString()} of ${p.total.toLocaleString()}` : '';
+  let sub = p.phase === 'finding' ? `${p.done.toLocaleString()} files found so far` : p.total ? `${p.done.toLocaleString()} of ${p.total.toLocaleString()}` : '';
   if (p.phase === 'reading' && p.done > 50 && p.total) {
     const rate = p.done / ((Date.now() - t0) / 1000), left = (p.total - p.done) / Math.max(1, rate);
-    sub += left > 90 ? ` · about ${Math.round(left / 60)} minutes left` : left > 10 ? ' · less than 2 minutes left' : '';
+    sub += left > 90 ? ` · about ${Math.round(left / 60)} minutes left` : left > 10 ? ' · under 2 minutes left' : ' · nearly there';
   }
-  loadingScreen(`${PHASE[p.phase] || 'Working'}…`, pct, sub + (p.phase === 'reading' ? ' — first time only. Keep this page open.' : ''));
+  if (p.phase === 'reading') sub += '. First time only, so grab a ☕ and keep this page open.';
+  loadingScreen(`${PHASE[p.phase] || 'Working'}…`, pct, sub, { step: 'Step 2 of 2', title: 'Building your library', tips: true });
+}
+
+// ------------------------------------------------------------------ installing Amber as an app
+let installEvent = null;
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvent = e; refreshInstall(); });
+addEventListener('appinstalled', () => { installEvent = null; LS.set('installed', 1); refreshInstall(); });
+const UA = navigator.userAgent;
+const IS_IOS = /iPhone|iPad|iPod/.test(UA) || (/Macintosh/.test(UA) && navigator.maxTouchPoints > 1);
+const IS_MAC = /Macintosh/.test(UA) && !IS_IOS;
+const IS_SAFARI = /Safari\//.test(UA) && !/Chrome|Chromium|CriOS|FxiOS|EdgiOS|Edg\//.test(UA);
+const FORCE_KIND = TEST && new URLSearchParams(location.search).get('kind');   // test mode: preview another device's install steps
+function installKind() {
+  if (FORCE_KIND) return FORCE_KIND;
+  if (matchMedia('(display-mode: standalone)').matches || navigator.standalone || window.webkit?.messageHandlers?.amber || LS.get('installed')) return null;
+  if (installEvent) return 'prompt';
+  if (IS_IOS) return IS_SAFARI ? 'ios' : 'ios-other';
+  if (IS_MAC) return IS_SAFARI ? 'mac-safari' : 'mac';
+  return 'other';
+}
+const INSTALL_PITCH = {
+  prompt: 'One click and Amber gets its own window, icon and media keys. No App Store involved.',
+  ios: 'Put Amber on your Home Screen. It opens full screen, like a real app, because it basically is one.',
+  'ios-other': 'Put Amber on your Home Screen. It opens full screen, like a real app, because it basically is one.',
+  'mac-safari': 'Give Amber its own Dock icon and window, and keep playing with the browser closed.',
+  mac: 'Give Amber its own Dock icon and window, and keep playing with the browser closed.',
+  other: 'Give Amber its own icon and window, so it’s one tap away.',
+};
+const SHARE_ICON = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12M7 8l5-5 5 5M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>';
+const MAC_STEPS = `<li><b>Download</b> <a class="x-btn x-primary x-sm" href="Amber-for-Mac.zip" download>🍎 Amber for Mac</a></li>
+  <li>Open the zip and drag <b>Amber</b> into <b>Applications</b>.</li>
+  <li>The first time, macOS says it can’t check Amber (it isn’t from the App Store yet). Open <b>System Settings › Privacy &amp; Security</b>, scroll down and choose <b>Open Anyway</b>. Just once, promise.</li>`;
+function installSteps(kind) {
+  if (kind === 'ios') return `<ol class="x-steps"><li>Tap <b>Share</b> <span class="x-key">${SHARE_ICON}</span> in Safari’s toolbar.</li><li>Scroll down and tap <b>Add to Home Screen</b> <span class="x-key">➕</span></li><li>Tap <b>Add</b>. Done! Amber now lives on your Home Screen 🏠</li></ol><p class="x-note">Then open Amber from your Home Screen. You may need to sign in once more there (Apple’s rules, not ours 🤷).</p>`;
+  if (kind === 'ios-other') return `<p>Apple only lets <b>Safari</b> add apps to the Home Screen 🙄 Open this page in Safari, then tap Share › Add to Home Screen.</p><button class="x-btn x-ghost x-sm" data-x-copy>🔗 Copy the link</button>`;
+  if (kind === 'mac-safari') return `<p class="x-or">The quick way</p><ol class="x-steps"><li>In Safari’s menu bar, choose <b>File › Add to Dock…</b></li><li>Click <b>Add</b>. Amber appears in your Dock 🎉</li></ol><p class="x-or">Or get the Mac app</p><ol class="x-steps">${MAC_STEPS}</ol>`;
+  if (kind === 'mac') return `<ol class="x-steps">${MAC_STEPS}</ol><p class="x-note">Using Chrome or Edge? You can also choose <b>Install Amber</b> from the browser’s menu.</p>`;
+  return `<p>Open your browser’s menu (⋮ or ⋯) and choose <b>Install app</b> or <b>Add to Home screen</b>.</p>`;
+}
+async function installNow() {
+  const kind = installKind();
+  if (kind === 'prompt') { installEvent.prompt(); const r = await installEvent.userChoice.catch(() => null); if (r?.outcome === 'accepted') { installEvent = null; LS.set('installed', 1); refreshInstall(); } return; }
+  let d = $('#x-sheet');
+  if (!d) { d = document.createElement('dialog'); d.id = 'x-sheet'; d.setAttribute('aria-labelledby', 'x-sheet-h'); document.body.appendChild(d); }
+  d.innerHTML = `<div class="x-sheet-in"><button class="x-close" data-x-close aria-label="Close">✕</button>
+    <div class="x-sheet-top"><span class="pg-logo" aria-hidden="true"></span><div><h2 id="x-sheet-h">Install Amber 📲</h2><p>${esc(INSTALL_PITCH[kind] || INSTALL_PITCH.other)}</p></div></div>
+    ${installSteps(kind)}</div>`;
+  d.onclick = async (e) => {
+    if (e.target === d || e.target.closest('[data-x-close]')) d.close();
+    if (e.target.closest('[data-x-copy]')) { await navigator.clipboard?.writeText(location.href.split('#')[0]).catch(() => {}); e.target.closest('[data-x-copy]').textContent = '✅ Copied — now paste it into Safari'; }
+  };
+  d.showModal();
+}
+function installCard(where) {
+  const kind = installKind(); if (!kind) return '';
+  return `<section class="x-install ${where}" aria-labelledby="x-inst-${where}">
+    <span class="pg-logo" aria-hidden="true"></span>
+    <div class="x-inst-txt"><h2 id="x-inst-${where}">Amber looks even better as an app 📲</h2><p>${esc(INSTALL_PITCH[kind])}</p></div>
+    <div class="x-inst-btns"><button class="x-btn x-primary x-sm" data-x-install>${kind === 'prompt' ? 'Install' : 'Show me how'}</button>${where === 'home' ? '<button class="x-btn x-ghost x-sm" data-x-nope>Not now</button>' : ''}</div>
+  </section>`;
+}
+function refreshInstall() {
+  const pill = $('#x-install'); if (pill) pill.hidden = !installKind();
+  if (!installKind()) document.querySelectorAll(".x-install-wrap, .x-install").forEach((c) => c.remove());
 }
 
 // ------------------------------------------------------------------ Settings
 window.AmberPhone = {
+  afterRender(route, v) {
+    refreshInstall();
+    // a friendly install card at the very end of Home: it sits in the page, never on top of it
+    if (route.name === 'home' && Date.now() - (LS.get('installNope') || 0) > 14 * 864e5) {
+      const html = installCard('home'); if (html) (v.querySelector('.page-top') || v).insertAdjacentHTML('beforeend', `<div class="pad x-install-wrap">${html}</div>`);
+    }
+  },
   settings() {
     const lastSync = LS.get('lastSync');
     const mb = (b) => (b / 1e6).toFixed(0) + ' MB';
     const sc = scanState, scanning = sc.phase && !['done', 'error'].includes(sc.phase);
-    const folders = (config?.folders || []).map((f) => f.id ? esc(f.path || f.name) : 'Your whole OneDrive').join(', ');
-    return `<div class="bg-wash"></div><div class="page-top pad"><h1 class="h1">Settings</h1>
-      <section class="set-card"><h3>Your music</h3><p>${libStats ? `${(libStats.tracks || 0).toLocaleString()} songs in ${(libStats.albums || 0).toLocaleString()} albums.` : ''} From: ${folders || '—'}.</p>
-        <p>${scanning ? `${PHASE[sc.phase] || 'Working'}… ${sc.total ? `${sc.done.toLocaleString()} of ${sc.total.toLocaleString()}` : ''}` : sc.phase === 'error' ? `The last check didn’t finish (${esc(sc.error)}).` : `Last checked ${config?.scannedAt ? new Date(config.scannedAt).toLocaleString() : '—'}.`}</p>
-        <div class="set-row"><button class="pill-btn" data-x-rescan ${scanning ? 'disabled' : ''}>Look for new music now</button><button class="pill-btn" data-x-folders ${scanning ? 'disabled' : ''}>Change folders</button></div></section>
-      <section class="set-card"><h3>Your devices</h3><p>Likes, playlists and plays sync between every device where you sign in with this Microsoft account${LS.get('who') ? ` (${esc(LS.get('who'))})` : ''}.</p>
-        <p>${pending.length ? `${pending.length} change${pending.length === 1 ? '' : 's'} waiting to sync` : 'Everything is in sync'}${lastSync ? ` · last synced ${new Date(lastSync).toLocaleString()}` : ''}.</p>
-        <div class="set-row"><button class="pill-btn" data-x-sync>Sync now</button><button class="pill-btn" data-x-signout>Sign out</button></div></section>
-      <section class="set-card"><h3>Downloads</h3><p>${downloaded.size} song${downloaded.size === 1 ? '' : 's'} saved on this device${dlBytes ? ` (${mb(dlBytes)})` : ''}, to play with no connection.</p>
-        <div class="set-row"><a class="pill-btn" href="#/downloads">See downloads</a></div></section>
-      <section class="set-card"><h3>Install Amber</h3><p><b>iPhone or iPad:</b> open this page in Safari, tap Share, then Add to Home Screen.<br><b>Mac:</b> in Safari, choose File › Add to Dock. Or <a href="Amber-for-Mac.zip" download>download the Mac app</a>: unzip it and drag Amber into Applications. The first time you open it, macOS says it can’t check the app: open System Settings › Privacy &amp; Security and choose Open Anyway (Amber isn’t from the App Store yet).<br><b>Android or Windows:</b> in Chrome or Edge, choose Install app from the menu.</p></section>
-      <section class="set-card"><h3>Privacy</h3><p>Amber has no server. Your music streams straight from your OneDrive to this device. Amber only reads your music and writes to its own folder, Apps/Amber. Lyrics come from LRCLIB and album covers from Apple’s iTunes catalog, looked up by song name.</p></section>
+    const folders = (config?.folders || []).map((f) => `<span class="x-chip">${f.id ? '📁 ' + esc(f.name || f.path) : '☁️ Your whole OneDrive'}</span>`).join('');
+    const n = (x) => (x || 0).toLocaleString();
+    const st = libStats || {};
+    const ago = (t) => { if (!t) return 'never'; const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : new Date(t).toLocaleDateString(); };
+    const card = (ico, title, body, cls = '') => `<section class="set-card x-card ${cls}"><div class="x-card-h"><span class="x-ico" aria-hidden="true">${ico}</span><h2>${title}</h2></div>${body}</section>`;
+    const kind = installKind();
+    return `<div class="bg-wash"></div><div class="page-top pad x-set">
+      <header class="x-set-head"><h1 class="h1">Settings</h1><p>The control room 🎛️ Nothing in here can touch your actual music. Promise.</p></header>
+      <div class="x-grid">
+      ${card('🎵', 'Your music', `<div class="x-stats"><div><b>${n(st.tracks)}</b><span>songs</span></div><div><b>${n(st.albums)}</b><span>albums</span></div><div><b>${n(st.artists)}</b><span>artists</span></div></div>
+        <div class="x-chips"><span class="x-muted">From</span> ${folders || '—'}</div>
+        <p class="x-muted" aria-live="polite">${scanning ? `${PHASE[sc.phase] || 'Working'}… ${sc.total ? `${n(sc.done)} of ${n(sc.total)}` : ''}` : sc.phase === 'error' ? `😬 The last check didn’t finish (${esc(sc.error)}).` : `Last checked ${ago(config?.scannedAt)}. New songs show up by themselves once a day.`}</p>
+        <div class="set-row"><button class="pill-btn" data-x-rescan ${scanning ? 'disabled' : ''}>🔄 Look for new music</button><button class="pill-btn" data-x-folders ${scanning ? 'disabled' : ''}>📁 Change folders</button></div>`, 'x-wide')}
+      ${card('🔁', 'Your devices', `<p class="x-status ${pending.length ? 'wait' : 'ok'}"><i aria-hidden="true"></i>${pending.length ? `${pending.length} change${pending.length === 1 ? '' : 's'} waiting to sync` : 'All synced ✨'}${lastSync ? ` · ${ago(lastSync)}` : ''}</p>
+        <p class="x-muted">Likes, playlists and plays follow you to every phone, computer and Mac where you sign in${LS.get('who') ? ` as <b>${esc(LS.get('who'))}</b>` : ''}.</p>
+        <div class="set-row"><button class="pill-btn" data-x-sync>Sync now</button></div>`)}
+      ${card('📥', 'Downloads', `<p><b class="x-big">${n(downloaded.size)}</b> song${downloaded.size === 1 ? '' : 's'} saved on this device${dlBytes ? ` · ${mb(dlBytes)}` : ''}</p>
+        <p class="x-muted">${downloaded.size ? 'Ready for planes, trains and dodgy Wi-Fi ✈️' : 'Tap ⬇ on any album or playlist to keep it for when you’re offline.'}</p>
+        <div class="set-row"><a class="pill-btn" href="#/downloads">See downloads</a></div>`)}
+      ${kind ? card('📲', 'Install Amber', `<p class="x-muted">${esc(INSTALL_PITCH[kind])}</p><div class="set-row"><button class="pill-btn x-hot" data-x-install>${kind === 'prompt' ? 'Install Amber' : 'Show me how'}</button>${IS_MAC && kind !== 'mac' ? '<a class="pill-btn" href="Amber-for-Mac.zip" download>🍎 Mac app</a>' : ''}</div>`) : card('📲', 'Installed', '<p class="x-muted">You’re using the Amber app. Look at you, all organised 😎</p>')}
+      ${card('🔒', 'Privacy', `<p class="x-muted">Amber has no server, so there’s literally nowhere for your data to leak to. Music streams straight from your OneDrive to this device. Amber only reads your music and writes to its own folder, Apps/Amber. Lyrics come from LRCLIB and covers from Apple’s iTunes catalogue, looked up by song name.</p>`, 'x-wide')}
+      </div>
+      <footer class="x-set-foot"><button class="pill-btn x-out" data-x-signout>👋 Sign out</button><p>Made with ♥ for people who still own their music.</p></footer>
     </div>`;
   },
 };
@@ -431,6 +575,8 @@ document.addEventListener('click', async (e) => {
   const np = e.target.closest('body.phone #player .np');
   if (np && !e.target.closest('button') && !e.target.closest('[data-fullplayer]')) { e.preventDefault(); np.querySelector('[data-fullplayer]')?.click(); return; }
   const ui = () => import('./ui.js');
+  if (e.target.closest('[data-x-install]')) { installNow(); return; }
+  if (e.target.closest('[data-x-nope]')) { LS.set('installNope', Date.now()); (e.target.closest('.x-install-wrap') || e.target.closest('.x-install'))?.remove(); (await ui()).toast?.('No worries. It’s in Settings if you change your mind 👍'); return; }
   if (e.target.closest('[data-x-signout]')) { LS.del('tok'); LS.del('config'); LS.del('remote'); LS.del('remoteTag'); await kvSet('token', null); for (const k of await caches.keys()) if (/^amberx-(data|art|lyrics)/.test(k)) await caches.delete(k); location.href = BASE; }
   if (e.target.closest('[data-x-sync]')) { await pullState(); (await ui()).toast?.(pending.length ? 'Couldn’t reach OneDrive — will try again soon' : 'Synced'); }
   if (e.target.closest('[data-x-rescan]')) { rescan(); (await ui()).toast?.('Looking for new music — you can keep listening'); setTimeout(() => dispatchEvent(new HashChangeEvent('hashchange')), 300); }
@@ -476,10 +622,10 @@ document.addEventListener('click', async (e) => {
   try {
     // this device's copy first (opens instantly, works offline), then OneDrive's
     let libBlob = await localGet('library.json.gz');
-    if (!config && navigator.onLine) { loadingScreen('Opening your library…'); config = (await storeJSON('amber.json').catch(() => null))?.data || null; if (config) LS.set('config', config); }
+    if (!config && navigator.onLine) { loadingScreen('📚 Opening your library…'); config = (await storeJSON('amber.json').catch(() => null))?.data || null; if (config) LS.set('config', config); }
     if (!libBlob && config && navigator.onLine) {
       const m = await Store.get('library.json.gz');
-      if (m) { loadingScreen('Downloading your library — first time on this device'); const r = await fetch(m.url); if (r.ok) { libBlob = await r.blob(); await localPut('library.json.gz', libBlob); } }
+      if (m) { loadingScreen('📥 Fetching your library. First time on this device only.'); const r = await fetch(m.url); if (r.ok) { libBlob = await r.blob(); await localPut('library.json.gz', libBlob); } }
     }
     if (!config) {   // first time: choose folders, then build the library
       const folders = await folderPicker();
@@ -491,7 +637,7 @@ document.addEventListener('click', async (e) => {
       scanScreen({ phase: 'finding', done: 0, total: 0 }, t0);
       const lib = await buildLibrary((p) => scanScreen(p, t0));
       useLibrary(lib);
-      if (!lib.tracks.length) { config = null; LS.del('config'); return welcome('No songs were found in those folders. Amber plays MP3, M4A, AAC, WAV, FLAC and OGG files.'); }
+      if (!lib.tracks.length) { config = null; LS.del('config'); return welcome('No songs in those folders 🤔 Amber plays MP3, M4A, AAC, WAV, FLAC and OGG files. Try another folder?'); }
     }
   } catch (e) {
     if (e.message === 'signed-out') return welcome();

@@ -67,6 +67,7 @@ function render(keepScroll = false) {
     default: html = V.notFound();
   }
   v.innerHTML = html;
+  window.AmberPhone?.afterRender?.(route, v);   // lets the web versions add their own touches
   if (!keepScroll) { v.classList.remove('enter'); void v.offsetWidth; v.classList.add('enter'); }
   wrap.scrollTop = keepScroll ? y : 0;
   renderVirtual(true);
