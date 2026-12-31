@@ -1,0 +1,16 @@
+/* Amber for everyone: the welcome, folder and first-scan screens, plus the bits that differ from the Mac app */
+#phone-gate .pg-in { max-width: 440px; }
+#phone-gate .pg-btn { cursor: pointer; font: 600 16px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #1a0e00; }
+#phone-gate .pg-btn:disabled { opacity: .45; cursor: default; }
+#phone-gate .pg-btn:focus-visible, #phone-gate .pg-row :focus-visible { outline: 3px solid #ffd18a; outline-offset: 2px; }
+#phone-gate .pg-ghost { background: rgba(255,255,255,.08); color: #f5f5f7; border: 1px solid rgba(255,255,255,.16); }
+#phone-gate .pg-list { max-height: min(46vh, 420px); overflow: auto; text-align: left; border-radius: 14px; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1); padding: 6px; }
+#phone-gate .pg-row { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 6px; border-radius: 10px; width: 100%; box-sizing: border-box; }
+#phone-gate .pg-row:hover { background: rgba(255,255,255,.06); }
+#phone-gate .pg-row label { flex: 1; display: flex; align-items: center; gap: 10px; cursor: pointer; min-height: 44px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#phone-gate .pg-row input[type=checkbox] { width: 20px; height: 20px; accent-color: #ff9a3d; flex: none; margin: 0; }
+#phone-gate .pg-open { width: 44px; height: 44px; border: 0; background: none; color: rgba(245,245,247,.7); font-size: 26px; cursor: pointer; border-radius: 10px; flex: none; }
+#phone-gate .pg-open:hover { background: rgba(255,255,255,.1); color: #fff; }
+#phone-gate .pg-up { border: 0; background: none; color: #ffb23f; font: inherit; text-align: left; cursor: pointer; }
+/* computers: the gate isn't a phone screen */
+body.everyone:not(.phone) #phone-gate { font-size: 16px; }

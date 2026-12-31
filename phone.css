@@ -1,0 +1,509 @@
+/* Amber on iPhone — laid out like a native music app (Spotify's structure, Apple Music's polish).
+   Sizes follow Apple's guidance: 44pt+ touch targets, 17pt body, 49pt tab bar, safe areas.
+   Motion uses transform/opacity only, on an iOS-like curve. */
+body.phone {
+  --side-w: 0px; --player-h: 56px; --tab-h: 50px;
+  --sb: env(safe-area-inset-bottom, 0px); --st: env(safe-area-inset-top, 0px);
+  --ios: cubic-bezier(.32, .72, 0, 1);           /* the sheet curve iOS apps use */
+  --bg: #121212; --panel: #121212; --elev: #1f1f1f; --elev-2: #2a2a2a;
+  overscroll-behavior: none; -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%;
+  -webkit-touch-callout: none; touch-action: manipulation; font-size: 15px;
+}
+body.phone * { -webkit-tap-highlight-color: transparent; }
+body.phone input, body.phone textarea { -webkit-user-select: text; user-select: text; font-size: 16px !important; } /* <16px makes iOS zoom in */
+body.phone img { -webkit-user-drag: none; }
+body.phone #app { display: flex; flex-direction: column; position: fixed; top: 0; left: 0; right: 0; bottom: auto; height: var(--app-h, 100%); padding: 0; gap: 0; background: var(--bg); }
+body.phone #sidebar, body.phone #queue-panel, body.phone kbd, body.phone .nav-btns #nav-fwd, body.phone .banner,
+body.phone .source-pill, body.phone .shelf-nav, body.phone .card .play-fab, body.phone .qtile .play-fab { display: none !important; }
+body.phone #main { flex: 1; min-height: 0; border-radius: 0; margin: 0; background: var(--bg); position: relative; }
+body.phone #view-wrap { padding-top: 0; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; }
+body.phone .pad { padding-left: 16px; padding-right: 16px; }
+body.phone .page-top { padding-top: calc(var(--st) + 54px); }
+
+/* ---------------------------------------------------------------- header: invisible at the top, solid with a title once you scroll */
+body.phone #topbar { position: absolute; inset: 0 0 auto 0; height: calc(48px + var(--st)); padding: var(--st) 8px 0; gap: 4px; z-index: 30; background: none !important; box-shadow: none !important; transition: none; }
+body.phone #topbar::before { content: ""; position: absolute; inset: 0; z-index: -1; opacity: var(--hdro, 0);
+  background: color-mix(in srgb, var(--hc, #2a2a2a) 45%, #121212); box-shadow: 0 1px 0 rgba(255,255,255,.06); }
+body.phone .phone-title { position: absolute; left: 60px; right: 60px; bottom: 0; height: 48px; display: flex; align-items: center; justify-content: center;
+  font: 700 16px/1.2 var(--font-display); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; pointer-events: none; }
+body.phone .phone-title { display: block; line-height: 48px; text-align: center; }
+body.phone .nav-btns { z-index: 1; }
+body.phone #nav-back { width: 44px; height: 44px; background: rgba(0,0,0,.4); transition: background .2s; }
+body.phone.hdr-on #nav-back { background: transparent; }
+body.phone #nav-back svg { width: 22px; height: 22px; }
+body.phone[data-route="home"] #nav-back, body.phone[data-route="search"] #nav-back, body.phone[data-route="made"] #nav-back,
+body.phone[data-route="library"] #nav-back, body.phone[data-route="settings"] #nav-back { visibility: hidden; }
+body.phone .search-box { display: none; }
+body.phone .top-right { margin-left: auto; gap: 6px; z-index: 1; }
+body.phone .surprise-btn { width: 40px; height: 40px; padding: 0; justify-content: center; border-radius: 50%; }
+body.phone .surprise-btn span:last-child { display: none; }
+body.phone:not([data-route="home"]) .surprise-btn { display: none; }
+/* Search: a real search field under a large title */
+body.phone[data-route="search"] .search-box { display: flex; position: absolute; left: 16px; right: 16px; top: calc(var(--st) + 56px); height: 44px; max-width: none;
+  border-radius: 10px; background: #fff; color: #121212; z-index: 2; }
+body.phone[data-route="search"] .search-box input { color: #121212; font-weight: 500; }
+body.phone[data-route="search"] .search-box input::placeholder { color: #555; }
+body.phone[data-route="search"] .search-box .search-ico { filter: invert(1); }
+body.phone[data-route="search"] .page-top { padding-top: calc(var(--st) + 112px); }
+
+/* ---------------------------------------------------------------- tab bar (fades into the page like Spotify's) */
+#tabbar { display: none; }
+/* the home-indicator strip is counted once: icons sit just above it, like Spotify and Apple Music */
+body.phone #tabbar { display: flex; box-sizing: content-box; height: var(--tab-h); padding: 18px 0 max(calc(var(--sb) - 10px), 6px); margin-top: -18px; z-index: 40;
+  background: linear-gradient(180deg, rgba(10,10,10,0) 0%, rgba(10,10,10,.94) 34%, #0a0a0a 100%); pointer-events: none; }
+body.phone #tabbar a { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-size: 10.5px; font-weight: 500; color: #a7a7a7; pointer-events: auto; transition: color .15s, transform .15s; }
+body.phone #tabbar a:active { transform: scale(.9); }
+body.phone #tabbar a svg { width: 24px; height: 24px; }
+body.phone[data-route="home"] #tabbar a[data-tab="home"], body.phone[data-route="search"] #tabbar a[data-tab="search"],
+body.phone[data-route="library"] #tabbar a[data-tab="library"], body.phone[data-route="made"] #tabbar a[data-tab="made"],
+body.phone[data-route="settings"] #tabbar a[data-tab="settings"] { color: #fff; font-weight: 700; }
+body.phone[data-route="home"] #tabbar a[data-tab="home"] svg, body.phone[data-route="made"] #tabbar a[data-tab="made"] svg { fill: currentColor; }
+
+/* ---------------------------------------------------------------- mini player: floats above the tabs, tinted from the cover */
+body.phone #player { height: var(--player-h); margin: 0 8px; border-radius: 8px; z-index: 41; position: relative; overflow: hidden;
+  background: color-mix(in srgb, var(--mini, #3a3a3a) 78%, #000); grid-template-columns: minmax(0, 1fr) auto; padding: 0 4px 0 8px; gap: 4px;
+  box-shadow: 0 6px 20px rgba(0,0,0,.4); transition: background .6s ease; touch-action: pan-y; }
+body.phone #player:empty, body.phone #player:not(:has(.np .cov)) { display: none; }
+body.phone #player .np { gap: 10px; min-width: 0; will-change: transform; }
+body.phone #player .np .cov { width: 40px; height: 40px; border-radius: 4px; box-shadow: 0 2px 8px rgba(0,0,0,.4); }
+body.phone #player .np .heart { display: none; }
+body.phone #player .np .meta .n1 { font-size: 14px; font-weight: 600; }
+body.phone #player .np .meta .n2 { font-size: 13px; color: rgba(255,255,255,.72); }
+body.phone #player .np .meta .n1 a, body.phone #player .np .meta .n2 a { pointer-events: none; }
+body.phone #player .ctrl { display: contents; }
+body.phone #player .ctrl-btns { gap: 0; }
+body.phone #player .ctrl-btns [data-act="shuffle"], body.phone #player .ctrl-btns [data-act="repeat"], body.phone #player .ctrl-btns [data-act="prev"] { display: none; }
+body.phone #player .ctrl-btns .cbtn { width: 44px; height: 44px; }
+body.phone #player .ctrl-btns .pp { width: 44px; height: 44px; background: none; color: #fff; box-shadow: none; }
+body.phone #player .ctrl-btns .pp svg { width: 26px; height: 26px; }
+body.phone #player .scrub-row { position: absolute; left: 8px; right: 8px; bottom: 0; height: 2px; padding: 0; gap: 0; pointer-events: none; }
+body.phone #player .scrub-row span, body.phone #player .scrub-row .knob, body.phone #player .right-ctrls { display: none; }
+body.phone #player .scrub-row .bar { height: 2px; }
+body.phone #player .scrub-row .track { height: 2px; background: rgba(255,255,255,.25); border-radius: 1px; }
+body.phone #player .scrub-row .fill { background: #fff; }
+
+/* ---------------------------------------------------------------- song rows */
+body.phone .trow, body.phone .thead, body.phone .tracks.no-album .trow, body.phone .tracks.album .trow { grid-template-columns: minmax(0, 1fr) auto !important; padding: 0 4px 0 16px; height: 60px; gap: 12px; border-radius: 0; }
+body.phone .tracks .num, body.phone .tracks .cell, body.phone .thead, body.phone .trow .end span, body.phone .trow .end .heart:not(.on) { display: none !important; }
+body.phone .tracks.album .trow .num { display: none !important; }
+body.phone .trow .ti { gap: 12px; }
+body.phone .trow .ti .cov { width: 48px; height: 48px; border-radius: 3px; }
+body.phone .trow .ti .n1 { font-size: 16px; font-weight: 500; line-height: 1.25; }
+body.phone .trow .ti .n2 { font-size: 13.5px; color: #a7a7a7; line-height: 1.3; margin-top: 2px; }
+body.phone .trow .end { gap: 0; }
+body.phone .trow .end .more { opacity: 1 !important; width: 44px; height: 44px; color: #a7a7a7; display: grid; place-items: center; }
+body.phone .trow .end .heart.on { width: 36px; height: 44px; display: grid; place-items: center; }
+body.phone .trow { transition: background .12s; position: relative; }
+body.phone .trow:active, body.phone .trow.pressing { background: rgba(255,255,255,.08); }
+body.phone .trow.sel { background: transparent; }
+body.phone .trow.playing .ti .n1 { color: var(--accent); }
+body.phone .trow::before { content: ""; position: absolute; inset: 0 auto 0 -120px; width: 120px; background: #2a2a2a url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M3 6h13M3 12h13M3 18h8M17 15v6M14 18h6'/%3E%3C/svg%3E") no-repeat right 22px center / 24px; transition: background-color .15s; }
+body.phone .trow.swipe-ready::before { background-color: var(--accent); }
+body.phone .vlist .trow { height: 56px; }
+
+/* ---------------------------------------------------------------- album / playlist / artist pages */
+body.phone .h1 { font-size: 28px; letter-spacing: -.02em; }
+body.phone .hero { flex-direction: column; align-items: stretch; gap: 0; padding: calc(var(--st) + 52px) 16px 4px; min-height: 0; }
+body.phone .hero::after { display: none; }
+body.phone .hero::before { background: linear-gradient(180deg, color-mix(in srgb, var(--hc, #3a2b16) 80%, #121212) 0%, #121212 100%); }
+body.phone .hero-art { width: min(64vw, 260px) !important; height: auto !important; aspect-ratio: 1; align-self: center; border-radius: 4px;
+  box-shadow: 0 14px 40px rgba(0,0,0,.6); transform-origin: 50% 100%; will-change: transform, opacity; margin-bottom: 20px; }
+body.phone .hero-meta { display: flex; flex-direction: column; }
+body.phone .hero-type { display: none; }
+body.phone .hero-title { font-size: 24px !important; line-height: 1.15; letter-spacing: -.02em; margin: 0 0 8px; font-weight: 800; -webkit-line-clamp: 3; }
+body.phone .hero-title.long { font-size: 21px !important; }
+body.phone .hero-sub { font-size: 13px; color: #b3b3b3; gap: 4px; }
+body.phone .hero-sub b, body.phone .hero-sub b a { color: #fff; font-size: 14px; }
+body.phone .hero-desc { font-size: 13.5px; color: #a7a7a7; margin: 0 0 8px; order: -1; }
+body.phone .artist-hero { min-height: calc(var(--st) + 300px); justify-content: flex-end; padding-bottom: 12px; }
+body.phone .artist-hero .hero-art { display: none; }
+body.phone .artist-hero .hero-title { font-size: 40px !important; }
+/* actions: download + more on the left, shuffle + big play button on the right (Spotify) */
+body.phone .actions { padding: 8px 16px 12px; gap: 6px; flex-wrap: wrap; }
+body.phone .actions::before { display: none; }
+body.phone .actions .act-btn { width: 44px; height: 44px; color: #b3b3b3; }
+body.phone .actions .act-btn .i { width: 26px; height: 26px; }
+body.phone .actions .act-btn.on { color: var(--accent); }
+body.phone .actions .act-btn[data-shuffle] { order: 9; margin-left: auto; }
+body.phone .actions .play-fab { order: 10; width: 56px; height: 56px; margin-left: 4px; }
+body.phone .actions .act-btn[data-shuffle] ~ .play-fab, body.phone .actions .play-fab:only-of-type { margin-left: 4px; }
+body.phone .actions > .play-fab:first-child { margin-left: auto; }
+body.phone .actions:has([data-shuffle]) > .play-fab:first-child { margin-left: 4px; }
+body.phone .actions .save-mix { order: 5; height: 32px; font-size: 13px; }
+body.phone .find-in { width: 100%; order: 20; margin: 6px 0 0; height: 36px; }
+
+/* ---------------------------------------------------------------- home & browsing */
+body.phone .greet, body.phone .page-top > .h1:first-child { margin-top: 4px; }
+body.phone .quick { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 14px; }
+body.phone .qtile { height: 56px; border-radius: 6px; background: rgba(255,255,255,.1); backdrop-filter: none; transition: transform .15s var(--ios), background .15s; }
+body.phone .qtile .cov { width: 56px; height: 56px; box-shadow: none; }
+body.phone .qtile .n { padding: 0 10px; font-size: 13px; line-height: 1.25; font-weight: 700; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; overflow: hidden; }
+body.phone .qtile:active, body.phone .qtile.pressing { transform: scale(.97); background: rgba(255,255,255,.16); }
+body.phone .action-strip { display: flex; overflow-x: auto; gap: 10px; margin: 18px -16px 4px; padding: 0 16px; scroll-padding: 0 16px; scrollbar-width: none; scroll-snap-type: x mandatory; }
+body.phone .action-strip::-webkit-scrollbar { display: none; }
+body.phone .action-strip > * { flex: 0 0 auto; width: 74%; max-width: 280px; min-height: 0; padding: 12px; gap: 12px; scroll-snap-align: start; border-radius: 10px; }
+body.phone .act-card { border: 0; background: #1f1f1f; }
+body.phone .act-card .ic { width: 42px; height: 42px; border-radius: 10px; }
+body.phone .act-card b { font-size: 14.5px; }
+body.phone .act-card small { font-size: 12px; color: #a7a7a7; }
+body.phone .act-card:active { transform: scale(.97); background: #2a2a2a; }
+body.phone .shelf { margin-top: 26px; }
+body.phone .shelf-head { margin-bottom: 12px; }
+body.phone .shelf-head .h2, body.phone .h2 { font-size: 21px; }
+body.phone .shelf-head a.more { font-size: 12.5px; color: #a7a7a7; }
+body.phone .row-scroll { grid-auto-columns: 142px; gap: 14px; padding: 2px 16px 8px; margin: -2px -16px 0; scroll-padding: 0 16px; }
+body.phone .card { contain-intrinsic-size: 142px 200px; }
+body.phone .card .art { border-radius: 4px; box-shadow: 0 4px 16px rgba(0,0,0,.4); transition: transform .18s var(--ios); }
+body.phone .card.round .art { border-radius: 50%; }
+body.phone .card .t { font-size: 13.5px; font-weight: 600; margin-top: 8px; }
+body.phone .card .s { font-size: 12.5px; color: #a7a7a7; }
+body.phone .card:active .art, body.phone .card.pressing .art { transform: scale(.96); }
+body.phone .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 14px; }
+body.phone .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+body.phone .gtile { height: 100px; font-size: 16px; padding: 12px; border-radius: 6px; transition: transform .15s var(--ios); }
+body.phone .gtile img { width: 64px; height: 64px; right: -10px; bottom: -4px; }
+body.phone .gtile:active { transform: scale(.97); }
+body.phone .search-top { grid-template-columns: 1fr; }
+body.phone .toolbar { flex-wrap: wrap; gap: 10px; }
+body.phone .filter-in { width: 100%; }
+body.phone .filters { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 12px -16px 4px; padding: 0 16px; gap: 8px; }
+body.phone .filters::-webkit-scrollbar { display: none; }
+body.phone .chip { padding: 0 14px; height: 32px; display: inline-flex; align-items: center; font-size: 13.5px; background: #2a2a2a; }
+body.phone .chip.on, body.phone .chip.active { background: var(--accent); color: #1a1003; }
+body.phone .side-row, body.phone .lib-row { min-height: 64px; }
+
+/* everything you can press gives a little feedback */
+body.phone button:active, body.phone .act-btn:active, body.phone .cbtn:active { opacity: .6; transform: scale(.92); transition: transform .1s, opacity .1s; }
+body.phone .play-fab:active { transform: scale(.94); }
+
+/* ---------------------------------------------------------------- Now Playing: slides up, background from the cover */
+body.phone #fullplayer { animation: fpUp .52s cubic-bezier(.32,.72,0,1); contain: layout paint style; backface-visibility: hidden; background: color-mix(in srgb, var(--mini, #3a3a3a) 70%, #000); will-change: transform; transition: background-color .6s ease; }
+body.phone #fullplayer.closing { animation: fpDown .38s cubic-bezier(.32,.72,0,1) forwards; pointer-events: none; }
+@keyframes fpUp { from { transform: translate3d(0, 100%, 0); } to { transform: translate3d(0, 0, 0); } }
+@keyframes fpDown { to { transform: translate3d(0, 100%, 0); } }
+body.phone #fullplayer .fp-bg { inset: -10%; }
+body.phone #fullplayer .fp-bg .blob { display: none; }
+body.phone #fullplayer .fp-bg .blob:nth-child(n+2) { display: none; }
+body.phone #fullplayer .fp-bg .blob:first-child { width: 100%; height: 70%; left: 0; top: 0; border-radius: 0; }
+body.phone #fullplayer .fp-shade { background: linear-gradient(180deg, rgba(0,0,0,.1) 0%, rgba(0,0,0,.35) 55%, rgba(0,0,0,.75) 100%); }
+body.phone #fullplayer .fp-inner { display: block; height: 100%; padding: calc(var(--st) + 58px) 24px calc(28px + var(--sb)); overflow-y: auto; overscroll-behavior: contain; }
+body.phone #fullplayer .fp-close { top: calc(var(--st) + 6px); left: 12px; width: 44px; height: 44px; background: none; backdrop-filter: none; }
+body.phone #fullplayer .fp-close svg { width: 26px; height: 26px; }
+body.phone .fp-top { position: absolute; z-index: 3; top: calc(var(--st) + 6px); left: 60px; right: 60px; height: 44px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; pointer-events: none; }
+body.phone .fp-top small { font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: rgba(255,255,255,.75); }
+body.phone .fp-top b { font-size: 13px; font-weight: 700; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.phone #fullplayer .fp-left { display: flex; flex-direction: column; align-items: stretch; gap: 0; }
+body.phone #fullplayer .fp-art { width: 100%; max-width: min(100%, calc(100dvh - var(--st) - var(--sb) - 330px)); align-self: center; border-radius: 8px; box-shadow: 0 20px 50px rgba(0,0,0,.5); transition: transform .5s var(--ios), box-shadow .5s; touch-action: pan-y; }
+body.phone #fullplayer .fp-art.paused { transform: scale(.9); }
+body.phone #fullplayer .fp-ctl { width: 100%; margin-top: 28px; }
+body.phone #fullplayer .fp-title-row { gap: 4px; }
+body.phone #fullplayer .fp-t { font-size: 22px; font-weight: 700; }
+body.phone #fullplayer .fp-a { font-size: 16px; color: rgba(255,255,255,.7); margin-top: 2px; }
+body.phone #fullplayer .fp-title-row .cbtn { width: 44px; height: 44px; display: grid; place-items: center; }
+body.phone #fullplayer .scrub-row { margin-top: 18px; }
+body.phone #fullplayer .bar { padding: 10px 0; margin: -10px 0; }           /* bigger hit area for the scrubber */
+body.phone #fullplayer .fp-ctl .bar .track { height: 4px; }
+body.phone #fullplayer .fp-ctl .bar .knob { opacity: 1; transform: none; width: 12px; height: 12px; }
+body.phone #fullplayer .fp-ctl .times { font-size: 11.5px; margin-top: 6px; color: rgba(255,255,255,.6); font-variant-numeric: tabular-nums; }
+body.phone #fullplayer .fp-btns { gap: 0; justify-content: space-between; margin-top: 10px; padding: 0; }
+body.phone #fullplayer .fp-btns .cbtn { width: 48px; height: 48px; display: grid; place-items: center; }
+body.phone #fullplayer .fp-btns .big { width: 68px; height: 68px; border-radius: 50%; background: #fff; color: #000 !important; }
+body.phone #fullplayer .fp-btns .big .i { width: 30px; height: 30px; }
+body.phone #fullplayer .fp-btns .mid .i { width: 36px; height: 36px; }
+body.phone #fullplayer .fp-btns .mini .i { width: 24px; height: 24px; }
+body.phone #fullplayer .fp-vol { display: none; }
+body.phone #fullplayer .fp-right { margin-top: 34px; max-height: none; min-height: 0; width: 100%; background: rgba(0,0,0,.28); border-radius: 12px; padding: 14px 8px 8px; }
+body.phone #fullplayer .fp-tabs { padding: 0 8px; margin-bottom: 8px; }
+body.phone #fullplayer .fp-tabs button { height: 32px; padding: 0 14px; }
+body.phone #fullplayer .fp-list { overflow: visible; mask-image: none; padding: 0; }
+body.phone #fullplayer .q-row { padding: 8px; min-height: 56px; }
+body.phone #fullplayer .q-row .cov { width: 44px; height: 44px; }
+body.phone #fullplayer .q-row .x { opacity: 1; width: 40px; height: 40px; display: grid; place-items: center; }
+body.phone #fullplayer .q-row:active { background: rgba(255,255,255,.08); }
+
+/* ---------------------------------------------------------------- menus are iOS-style bottom sheets */
+body.phone:has(> .menu)::after { content: ""; position: fixed; inset: 0; z-index: 199; background: rgba(0,0,0,.55); animation: fade .2s ease; }
+@keyframes fade { from { opacity: 0; } }
+body.phone .menu { left: 0 !important; right: 0 !important; top: auto !important; bottom: 0 !important; max-width: none; min-width: 0; max-height: 78dvh; overflow-y: auto; overscroll-behavior: contain;
+  border-radius: 14px 14px 0 0; padding: 22px 8px calc(10px + var(--sb)); background: #242424; border: 0; backdrop-filter: none; animation: sheet .34s var(--ios); box-shadow: 0 -10px 40px rgba(0,0,0,.5); }
+body.phone .menu::before { content: ""; position: absolute; top: 8px; left: 50%; width: 36px; height: 5px; margin-left: -18px; border-radius: 3px; background: rgba(255,255,255,.28); }
+body.phone .menu button { min-height: 52px; padding: 0 14px; font-size: 16px; gap: 16px; border-radius: 8px; }
+body.phone .menu button .i { width: 22px; height: 22px; color: #b3b3b3; }
+body.phone .menu button:active { background: rgba(255,255,255,.08); opacity: 1; transform: none; }
+body.phone .menu hr { margin: 6px 14px; background: rgba(255,255,255,.08); }
+body.phone .menu .mh { padding: 8px 14px 6px; font-size: 12px; }
+body.phone .menu .scroll { max-height: 40dvh; }
+@keyframes sheet { from { transform: translateY(100%); } }
+body.phone #modal-layer .modal, body.phone .modal { width: calc(100vw - 32px) !important; max-width: none; border-radius: 14px; }
+
+/* ---------------------------------------------------------------- odds and ends */
+body.phone #toasts { bottom: calc(var(--tab-h) + var(--player-h) + 26px + var(--sb)); left: 16px; right: 16px; transform: none; align-items: stretch; }
+body.phone #toasts .toast { border-radius: 8px; font-size: 14px; background: #fff; color: #121212; }
+body.phone #practice-pop { left: 8px !important; right: 8px !important; bottom: calc(var(--tab-h) + var(--player-h) + 16px + var(--sb)) !important; }
+body.phone .set-card button, body.phone .btn { min-height: 44px; }
+/* before the app opens */
+#phone-gate { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; background: radial-gradient(120% 80% at 50% 0%, #3a2410, #050506 70%); color: var(--text, #f5f5f7); font: 15px/1.45 -apple-system, BlinkMacSystemFont, sans-serif; padding: 28px; }
+#phone-gate .pg-in { width: 100%; max-width: 360px; text-align: center; display: grid; gap: 14px; }
+#phone-gate .pg-logo { width: 84px; height: 84px; margin: 0 auto 6px; border-radius: 22px; background: url(icon-180.png) center/cover; box-shadow: 0 12px 40px rgba(255,140,40,.35); }
+#phone-gate h1 { font-size: 34px; margin: 0; letter-spacing: -.02em; }
+#phone-gate p { margin: 0; color: rgba(245,245,247,.72); }
+#phone-gate .pg-small { font-size: 12.5px; color: rgba(245,245,247,.5); }
+#phone-gate .pg-err { color: #ff8a80; font-size: 13px; }
+#phone-gate input { height: 46px; border-radius: 12px; border: 1px solid rgba(255,255,255,.18); background: rgba(255,255,255,.06); color: #fff; padding: 0 14px; font: 14px ui-monospace, Menlo, monospace; }
+#phone-gate .pg-btn { height: 50px; border-radius: 25px; border: 0; background: linear-gradient(135deg, #ffb23f, #ff7a3d); color: #1a1005; font: 700 16px -apple-system, sans-serif; }
+#phone-gate .pg-bar { height: 6px; border-radius: 3px; background: rgba(255,255,255,.12); overflow: hidden; }
+#phone-gate .pg-bar i { display: block; height: 100%; background: linear-gradient(90deg, #ffb23f, #ff7a3d); transition: width .2s; }
+#phone-gate .pg-spin { width: 28px; height: 28px; margin: 6px auto; border-radius: 50%; border: 3px solid rgba(255,255,255,.15); border-top-color: #ffb23f; animation: pgspin .8s linear infinite; }
+@keyframes pgspin { to { transform: rotate(360deg); } }
+body.phone .set-card { background: var(--elev); border-radius: 14px; padding: 16px; margin-top: 16px; display: grid; gap: 8px; }
+body.phone .set-card h3 { margin: 0; font-size: 17px; }
+body.phone .set-card p { margin: 0; color: var(--text-2); font-size: 14px; }
+body.phone .set-row { display: flex; gap: 10px; margin-top: 4px; }
+body.phone .tracks { padding: 0 !important; margin-left: 0; margin-right: 0; overflow: hidden; }
+body.phone .sheet-head { display: flex; align-items: center; gap: 12px; padding: 4px 14px 14px; margin-bottom: 6px; border-bottom: 1px solid rgba(255,255,255,.08); }
+body.phone .sheet-head .sh-cov { width: 48px; height: 48px; border-radius: 4px; overflow: hidden; flex: none; background: #333; }
+body.phone .sheet-head .sh-cov img { width: 100%; height: 100%; object-fit: cover; }
+body.phone .sheet-head .sh-t { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+body.phone .sheet-head b { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.phone .sheet-head span { font-size: 13.5px; color: #a7a7a7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.phone #fullplayer.swiped.closing { animation: none; transform: translateY(100%); }
+
+/* the top search result's play button was invisible (it only appears on mouse hover) but still caught taps */
+body.phone .top-result .play-fab { opacity: 1; transform: none; }
+body.phone .top-result { display: grid !important; grid-template-columns: 72px minmax(0, 1fr) 52px; grid-template-rows: auto auto; column-gap: 14px; row-gap: 4px; align-items: center;
+  height: auto !important; min-height: 0; padding: 12px; border-radius: 8px; background: #1f1f1f; transition: transform .15s var(--ios); }
+body.phone .top-result:active { transform: scale(.98); }
+body.phone .top-result > .art { grid-row: 1 / 3; width: 72px !important; height: 72px !important; margin: 0 !important; box-shadow: none; }
+body.phone .top-result > .t { grid-column: 2; align-self: end; font-size: 18px !important; line-height: 1.2; margin: 0 !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.phone .top-result > .s { grid-column: 2; align-self: start; margin: 0 !important; font-size: 13px; }
+body.phone .top-result > .play-fab { grid-column: 3; grid-row: 1 / 3; position: static !important; width: 48px; height: 48px; }
+body.phone .search-top > div > .h2 { font-size: 19px; margin-bottom: 10px !important; }
+body.phone .search-top { gap: 22px; }
+body.phone .search-chips { display: flex; flex-wrap: nowrap; overflow-x: auto; gap: 8px; scrollbar-width: none; margin-top: 4px; }
+body.phone .search-chips::-webkit-scrollbar { display: none; }
+body.phone .search-chips .chip { flex: none; }
+
+/* ---- smoothness pass ---- */
+html:has(body.phone), body.phone { background: #0a0a0a !important; height: 100%; }
+html:has(body.phone) { min-height: calc(100% + env(safe-area-inset-top)); }
+body.phone #fullplayer .fp-glow { inset: -15%; width: 130%; height: 130%; opacity: .75; animation: fade .5s ease; will-change: auto; }
+@keyframes npIn { from { transform: translate3d(14px, 0, 0); opacity: 0; } to { transform: none; opacity: 1; } }
+body.phone #player .np .meta.np-in { animation: npIn .28s cubic-bezier(.2,.8,.2,1); }
+/* long pages: the phone skips drawing shelves that are off-screen */
+body.phone .shelf { content-visibility: auto; contain-intrinsic-size: auto 280px; }
+
+/* everything pinned to the bottom of the screen follows the real screen edge (see fitScreen in phone.js) */
+body.phone #fullplayer { inset: 0 0 auto 0; height: var(--app-h, 100%); }
+body.phone > .menu { bottom: calc(-1 * var(--app-gap, 0px)) !important; }
+body.phone:has(> .menu)::after { bottom: calc(-1 * var(--app-gap, 0px)); }
+body.phone #toasts { bottom: calc(var(--tab-h) + var(--player-h) + 26px + var(--sb) - var(--app-gap, 0px)); }
+
+/* ---- Now Playing motion (iOS sheet curve) ---- */
+/* the controls and Up Next settle in just after the sheet, like Apple Music */
+@keyframes fpRise { from { opacity: 0; transform: translate3d(0, 18px, 0); } to { opacity: 1; transform: none; } }
+body.phone #fullplayer.opening .fp-ctl { animation: fpRise .5s .08s cubic-bezier(.32,.72,0,1) backwards; }
+body.phone #fullplayer.opening .fp-right { animation: fpRise .5s .16s cubic-bezier(.32,.72,0,1) backwards; }
+/* the cover only fades in (no movement), so it never resizes after it appears; its paused size is set instantly while opening */
+@keyframes fpFadeIn { from { opacity: 0; } }
+body.phone #fullplayer.opening .fp-art:not(.art-in) { animation: fpFadeIn .35s ease-out backwards; transition: none; }
+/* the page behind dims as the sheet comes up */
+body.phone::before { content: ""; position: fixed; inset: 0 0 calc(-1 * var(--app-gap, 0px)); z-index: 99; background: #000; opacity: 0; pointer-events: none; transition: opacity .45s cubic-bezier(.32,.72,0,1); }
+body.phone.fp-on::before { opacity: var(--fpdim, .55); }
+body.phone.fp-drag::before { transition: none; }
+/* no frosted-glass blurs on the phone: they're the most expensive thing to draw while scrolling */
+body.phone *, body.phone *::before, body.phone *::after { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+/* pictures fade in instead of popping */
+body.phone #view img { opacity: 0; transition: opacity .22s ease; }
+body.phone #view img.ld { opacity: 1; }
+/* while being dragged: rounded top like an iOS sheet, inside scrolling paused */
+body.phone #fullplayer.fp-dragging { border-radius: 14px 14px 0 0; overflow: hidden; }
+body.phone #fullplayer.fp-dragging .fp-inner { overflow: hidden; }
+
+/* ---- Spotify-style Now Playing, in Amber's colours ---- */
+/* background: the cover's colour fading down into the app's black (cross-fades when the song changes) */
+body.phone #fullplayer { background-color: color-mix(in srgb, var(--mini, #3a3a3a) 78%, #000); background-image: none; }
+body.phone #fullplayer .fp-bg { display: none; }
+body.phone #fullplayer .fp-shade { background: linear-gradient(180deg, rgba(18,18,18,0) 0%, rgba(18,18,18,.35) 38%, rgba(18,18,18,.92) 72%, #121212 100%); }
+/* the cover keeps one size, playing or paused (no shrink), with small corners and a soft shadow */
+body.phone #fullplayer .fp-art, body.phone #fullplayer .fp-art.paused { transform: none; border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+/* the big play button in Amber orange */
+body.phone #fullplayer .fp-btns .big { background: var(--accent, #ffb23f); color: #111 !important; box-shadow: 0 6px 20px rgba(0,0,0,.25); }
+body.phone #fullplayer .fp-btns .big:active { transform: scale(.92); opacity: 1; }
+/* scrubber grows a little while you drag it */
+body.phone #fullplayer .fp-ctl .bar .track { transition: height .12s ease; }
+body.phone #fullplayer .fp-ctl .bar .knob { transition: width .12s ease, height .12s ease; }
+body.phone #fullplayer .fp-ctl .bar.drag .track { height: 6px; }
+body.phone #fullplayer .fp-ctl .bar.drag .knob { width: 16px; height: 16px; }
+/* cards under the controls */
+body.phone #fullplayer .fp-right { background: rgba(255,255,255,.07); }
+/* ---- press feedback everywhere (quick scale-down, gentle release) ---- */
+body.phone .trow { transition: background .12s, transform .18s var(--ios); }
+body.phone .trow:active, body.phone .trow.pressing { transform: scale(.985); }
+body.phone .gtile:active, body.phone .gtile.pressing, body.phone .act-card:active { transform: scale(.97); }
+body.phone .act-card { transition: transform .18s var(--ios); }
+
+/* dialogs and loading screens cover the strip below the app too */
+body.phone .modal-bg, body.phone .loading-screen, body.phone #phone-gate { bottom: calc(-1 * var(--app-gap, 0px)); }
+/* show that a song is loading in the mini player */
+body.phone #player .ctrl-btns .pp.loading { animation: none; }
+body.phone #player .ctrl-btns .pp.loading .i { animation: none; opacity: .35; }
+body.phone #player .ctrl-btns .pp.loading::after { content: ""; position: absolute; width: 30px; height: 30px; border-radius: 50%; border: 2px solid rgba(255,255,255,.25); border-top-color: #fff; animation: spin .8s linear infinite; }
+body.phone #player .ctrl-btns .pp { position: relative; }
+body.phone #fullplayer .pp.loading { animation: none; background: var(--accent); }
+body.phone #fullplayer .pp.loading .i { animation: none; opacity: .4; }
+body.phone #fullplayer .pp.loading::after { content: ""; position: absolute; inset: 6px; border-radius: 50%; border: 3px solid rgba(0,0,0,.2); border-top-color: #111; animation: spin .8s linear infinite; }
+body.phone #fullplayer .pp { position: relative; }
+
+/* artist banner + about card on the phone */
+body.phone .artist-banner { min-height: 0; height: 400px; }
+body.phone .artist-banner .ab-meta { padding-top: 0; padding-bottom: 18px; }
+body.phone .artist-banner .ab-name { font-size: 44px; margin: 4px 0 8px; }
+body.phone .artist-banner .ab-name.long { font-size: 34px; }
+body.phone .artist-banner .hero-sub { font-size: 13px; }
+body.phone .about-card .ac-img { height: 220px; }
+body.phone .about-card.has-img .ac-img::after { top: 100px; height: 120px; }
+body.phone .about-card p { font-size: 14px; }
+/* ---- lyrics on the phone: Apple Music–style. The cover tucks into a small header, the lyrics fill
+   the screen over the cover's colours (slowly drifting), the controls stay at the bottom. ---- */
+body.phone #fullplayer .fp-extra { margin-top: 18px; justify-content: space-between; padding: 0 6px; }
+body.phone #fullplayer .fp-extra .cbtn { width: 40px; height: 40px; }
+body.phone #fullplayer.lyrics-on .fp-inner { display: flex; flex-direction: column; align-items: stretch; overflow: hidden; padding-top: calc(var(--st) + 56px); padding-bottom: calc(18px + var(--sb)); }
+body.phone #fullplayer.lyrics-on .fp-left { display: contents; }
+body.phone #fullplayer.lyrics-on .fp-art { display: none; }
+body.phone #fullplayer.lyrics-on .fp-title-row { display: none; }
+body.phone #fullplayer.lyrics-on .fp-lyrhead { display: flex; order: 0; align-items: center; gap: 12px; animation: fade .35s ease; }
+body.phone #fullplayer .fp-lyrhead .la { width: 56px; height: 56px; border-radius: 6px; overflow: hidden; flex: none; box-shadow: 0 6px 18px rgba(0,0,0,.35); }
+body.phone #fullplayer .fp-lyrhead .la img, body.phone #fullplayer .fp-lyrhead .la > * { width: 100%; height: 100%; object-fit: cover; }
+body.phone #fullplayer .fp-lyrhead .meta { flex: 1; min-width: 0; }
+body.phone #fullplayer .fp-lyrhead .fp-t { font-size: 17px; }
+body.phone #fullplayer .fp-lyrhead .fp-a { font-size: 15px; }
+body.phone #fullplayer .fp-lyrhead .cbtn { color: rgba(255,255,255,.88); width: 38px; height: 38px; }
+body.phone #fullplayer.lyrics-on .fp-right { order: 1; flex: 1; min-height: 0; margin: 6px -24px 0; padding: 0; background: none; border-radius: 0; max-height: none; animation: none; }
+body.phone #fullplayer.lyrics-on .fp-tabs { display: none; }
+body.phone #fullplayer.lyrics-on .fp-list.lyr-mode { height: 100%; max-height: none; padding: 0 22px 0 10px; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
+  mask-image: linear-gradient(180deg, transparent 0, #000 9%, #000 84%, transparent 100%); }
+body.phone #fullplayer.lyrics-on .fp-ctl { order: 2; margin-top: 4px; }
+body.phone #fullplayer.lyrics-on .fp-ctl .scrub-row { margin-top: 6px; }
+body.phone #fullplayer.lyrics-on .fp-btns { margin-top: 8px; }
+/* the moving colour background */
+body.phone #fullplayer.lyrics-on .fp-bg { display: block; inset: -25%; }
+body.phone #fullplayer.lyrics-on .fp-glow { opacity: .9; filter: saturate(1.35) brightness(.78); animation: fade .5s ease, lyrDrift 26s ease-in-out infinite alternate; will-change: transform; }
+body.phone #fullplayer.lyrics-on .fp-shade { background: linear-gradient(180deg, rgba(0,0,0,.25), rgba(0,0,0,.15) 40%, rgba(0,0,0,.45)); }
+@keyframes lyrDrift { 0% { transform: scale(1.1) rotate(0deg) translate(0, 0); } 50% { transform: scale(1.35) rotate(25deg) translate(4%, -3%); } 100% { transform: scale(1.2) rotate(-15deg) translate(-4%, 4%); } }
+/* lyric lines sized for the phone */
+body.phone .lyrics { padding: 6vh 0 52vh; }
+body.phone .lyrics p { font-size: 30px; line-height: 1.17; padding: 8px 12px; margin-bottom: 4px; }
+body.phone .lyrics p:hover { background: none; }
+body.phone .lyrics p:active { background: rgba(255,255,255,.08); }
+body.phone .lyr-plain p { font-size: 26px; }
+body.phone .lyr-dots { height: 30px; }
+body.phone .lyr-dots i { width: 11px; height: 11px; }
+/* the art morphs between big cover and small header (view transition) */
+body.phone #fullplayer:not(.lyrics-on) .fp-art { view-transition-name: fpart; }
+body.phone #fullplayer.lyrics-on .fp-lyrhead .la { view-transition-name: fpart; }
+::view-transition-group(fpart) { animation-duration: .45s; animation-timing-function: cubic-bezier(.32,.72,0,1); }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: .3s; }
+/* handoff banner sits above the mini player and tab bar */
+body.phone #handoff { bottom: calc(var(--sb) + 136px); width: calc(100vw - 16px); max-width: none; }
+
+/* ================================================================= Now Playing, Spotify-style (phone only)
+   Header "Playing from …", big cover, a live lyric line under it, title + heart, scrubber, controls,
+   then cards: lyrics preview, about the artist, next in queue, and Amber's own "You & this song". */
+body.phone #fullplayer > .fp-close { display: none; }
+body.phone #fullplayer .fp-top { position: absolute; z-index: 4; top: var(--st); left: 0; right: 0; height: 52px; display: grid; grid-template-columns: 52px 1fr 52px; align-items: center; padding: 0 4px; }
+body.phone #fullplayer .fp-top .cbtn { width: 48px; height: 48px; display: grid; place-items: center; color: #fff; }
+body.phone #fullplayer .fp-from { text-align: center; min-width: 0; line-height: 1.25; }
+body.phone #fullplayer .fp-from .k { font-size: 10.5px; font-weight: 600; letter-spacing: .09em; text-transform: uppercase; color: rgba(255,255,255,.72); }
+body.phone #fullplayer .fp-from .n { font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.phone #fullplayer .fp-inner { padding-top: calc(var(--st) + 60px); }
+/* the cover: full width less 24 on each side, small corners, soft shadow tinted by its own colour */
+body.phone #fullplayer .fp-art, body.phone #fullplayer .fp-art.paused { margin-top: 18px; border-radius: 8px; box-shadow: 0 14px 40px color-mix(in srgb, var(--mini, #000) 55%, rgba(0,0,0,.55)); }
+/* live lyric line under the cover (Spotify 2026), with Amber's warm glow */
+body.phone #fullplayer .fp-lyrline { display: block; text-align: left; margin: 0; padding: 0; max-height: 0; opacity: 0; overflow: hidden; transition: max-height .4s cubic-bezier(.32,.72,0,1), margin .4s cubic-bezier(.32,.72,0,1), opacity .3s ease; font: 800 18px/1.3 var(--font-display); letter-spacing: -.01em; color: #fff; background: none; }
+body.phone #fullplayer .fp-lyrline[hidden] { display: none; }
+body.phone #fullplayer .fp-lyrline span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.phone #fullplayer .fp-lyrline .cur { text-shadow: 0 0 18px rgba(255,190,110,.45); }
+body.phone #fullplayer .fp-lyrline .nx { color: rgba(255,255,255,.45); font-size: 16px; }
+body.phone #fullplayer .fp-lyrline.roll span { animation: lyrRoll .45s cubic-bezier(.2,.8,.2,1) both; }
+body.phone #fullplayer .fp-lyrline.roll .nx { animation-delay: .05s; }
+@keyframes lyrRoll { from { transform: translateY(10px); opacity: 0; } to { transform: none; opacity: 1; } }
+/* title row: bigger, Spotify-weighted */
+body.phone #fullplayer .fp-ctl { margin-top: 22px; }
+body.phone #fullplayer .fp-title-row .fp-t { font-size: 23px; font-weight: 800; letter-spacing: -.015em; }
+body.phone #fullplayer .fp-title-row .fp-a { font-size: 16px; color: rgba(255,255,255,.7); }
+body.phone #fullplayer .fp-title-row [data-fpmenu] { display: none; }
+body.phone #fullplayer .fp-title-row .heart .i { width: 28px; height: 28px; }
+/* the old tabs card is only used for the full lyrics view now */
+body.phone #fullplayer:not(.lyrics-on) .fp-right { display: none; }
+body.phone #fullplayer.lyrics-on .fp-cards, body.phone #fullplayer.lyrics-on .fp-lyrline { display: none; }
+body.phone #fullplayer.lyrics-on .fp-top .fp-from { visibility: hidden; }
+body.phone #fullplayer.lyrics-on .fp-inner { padding-top: calc(var(--st) + 58px); }
+/* cards */
+body.phone #fullplayer .fp-cards { display: flex; flex-direction: column; gap: 14px; margin-top: 30px; }
+body.phone .np-card { display: block; border-radius: 14px; background: rgba(255,255,255,.08); overflow: hidden; color: #fff; transition: transform .18s var(--ios); }
+body.phone .np-card:active { transform: scale(.985); }
+body.phone .np-h { display: flex; align-items: center; justify-content: space-between; padding: 16px 16px 10px; font-weight: 800; font-size: 16px; }
+body.phone .np-pill { height: 32px; padding: 0 14px; border-radius: 999px; background: #fff; color: #111; font-weight: 700; font-size: 13px; display: inline-flex; align-items: center; }
+body.phone .np-pill.ghost { background: none; color: #fff; box-shadow: inset 0 0 0 1px rgba(255,255,255,.45); flex: none; }
+body.phone .np-link { color: rgba(255,255,255,.75); font-weight: 700; font-size: 13px; }
+/* lyrics preview: its own saturated colour from the cover; sung lines white, upcoming ones dark */
+body.phone .np-lyr { background: color-mix(in srgb, var(--mini, #6a4a2a) 88%, #fff 6%); }
+body.phone .np-lyr .np-h { color: #fff; }
+body.phone .npl-win { height: 214px; overflow: hidden; padding: 0 16px; mask-image: linear-gradient(180deg, #000 72%, transparent); }
+body.phone .npl-lines { transition: transform .6s cubic-bezier(.22,1,.36,1); }
+body.phone .npl-lines p { margin: 0 0 8px; font: 800 22px/1.24 var(--font-display); letter-spacing: -.015em; color: rgba(0,0,0,.55); transition: color .4s; }
+body.phone .npl-lines p.sung { color: rgba(255,255,255,.8); }
+body.phone .npl-lines p.on { color: #fff; text-shadow: 0 0 16px rgba(255,210,150,.4); }
+body.phone .np-lyr:not([data-synced="1"]) .npl-lines p { color: rgba(255,255,255,.85); }
+/* about the artist */
+body.phone .npa-img { height: 210px; background: #333 center 22% / cover; position: relative; }
+body.phone .npa-img.none { height: 64px; background: linear-gradient(135deg, rgba(255,178,63,.35), rgba(255,111,163,.2)); }
+body.phone .npa-img span { position: absolute; left: 16px; top: 14px; font-weight: 800; font-size: 16px; text-shadow: 0 1px 10px rgba(0,0,0,.6); }
+body.phone .npa-img::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0,0,0,.35), transparent 40%); }
+body.phone .npa-img span { z-index: 1; }
+body.phone .npa-body { padding: 14px 16px 18px; }
+body.phone .npa-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+body.phone .npa-name { font-weight: 800; font-size: 16px; }
+body.phone .npa-sub { font-size: 13.5px; color: rgba(255,255,255,.65); margin-top: 2px; }
+body.phone .npa-body p { margin: 12px 0 0; font-size: 14px; line-height: 1.5; color: rgba(255,255,255,.72); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+/* next in queue */
+body.phone .npq-body { padding: 0 8px 10px; }
+body.phone .npq-row { display: flex; align-items: center; gap: 12px; padding: 6px 8px; border-radius: 8px; }
+body.phone .npq-row:active { background: rgba(255,255,255,.08); }
+body.phone .npq-row .cov { width: 44px; height: 44px; border-radius: 4px; overflow: hidden; flex: none; }
+body.phone .npq-row .cov img, body.phone .npq-row .cov > * { width: 100%; height: 100%; object-fit: cover; }
+body.phone .npq-row .meta { min-width: 0; }
+body.phone .npq-row .n1 { font-weight: 600; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.phone .npq-row .n2 { font-size: 13px; color: rgba(255,255,255,.6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.phone .npq-empty { padding: 4px 8px 8px; font-size: 14px; color: rgba(255,255,255,.65); }
+body.phone .np-queue.open .npq-body { padding: 0 4px 10px; }
+/* you & this song (Amber's own) */
+body.phone .np-you { background: linear-gradient(150deg, rgba(255,178,63,.16), rgba(255,255,255,.06) 55%); }
+body.phone .np-you .np-h .i { color: var(--accent); }
+body.phone .npy-story { padding: 0 16px; font-size: 15px; line-height: 1.5; color: rgba(255,255,255,.85); }
+body.phone .npy-story b { color: var(--accent); }
+body.phone .npy-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 16px; padding: 16px; }
+body.phone .npy-grid div { font-size: 14.5px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+body.phone .npy-grid span { display: block; font-size: 12px; font-weight: 600; color: rgba(255,255,255,.55); margin-bottom: 2px; }
+body.phone .npy-src { display: flex; align-items: center; gap: 6px; margin: 0 16px 16px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,.1); font-size: 12.5px; color: rgba(255,255,255,.6); }
+
+body.phone #fullplayer .fp-top { transition: background-color .25s ease, box-shadow .25s ease; }
+body.phone #fullplayer .fp-top.solid { top: 0; height: calc(var(--st) + 52px); padding-top: var(--st); background-color: color-mix(in srgb, var(--mini, #333) 62%, #000); box-shadow: 0 6px 18px rgba(0,0,0,.25); }
+body.phone .npl-win { mask-image: linear-gradient(180deg, transparent 0, #000 14px, #000 72%, transparent); padding-top: 4px; }
+body.phone #fullplayer.lyrics-on .fp-top [data-fpmenu] { visibility: hidden; }
+
+body.phone #fullplayer .fp-lyrline.show { max-height: 64px; margin: 18px 0 -8px; opacity: 1; }
+/* smoother on the phone: no re-blurring while lines move, lighter blur, no filter on the moving background */
+body.phone .lyrics p { transition: color .45s ease, opacity .45s ease; }
+body.phone .lyrics p[data-d="1"] { --blur: .5px; } body.phone .lyrics p[data-d="2"] { --blur: .9px; } body.phone .lyrics p[data-d="3"], body.phone .lyrics p[data-d="4"] { --blur: 1.3px; }
+body.phone #fullplayer.lyrics-on .fp-glow { filter: none; opacity: .75; }
+body.phone #fullplayer.lyrics-on .fp-shade { background: linear-gradient(180deg, rgba(0,0,0,.38), rgba(0,0,0,.28) 40%, rgba(0,0,0,.55)); }
+/* cards fade up gently when they arrive */
+body.phone #fullplayer .np-card { animation: npIn .45s cubic-bezier(.2,.8,.2,1) backwards; }
+body.phone #fullplayer .np-card:nth-child(2) { animation-delay: .04s; } body.phone #fullplayer .np-card:nth-child(3) { animation-delay: .08s; } body.phone #fullplayer .np-card:nth-child(4) { animation-delay: .12s; }
+@keyframes npIn { from { opacity: 0; transform: translateY(14px); } }
+/* nothing in Now Playing should catch iOS's grey tap flash */
+body.phone #fullplayer * { -webkit-tap-highlight-color: transparent; }
+
+/* covers on mix tiles: no extra colour filter on the phone (cheaper to scroll) */
+body.phone .mix-cover .bgimg { filter: none; }
