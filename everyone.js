@@ -422,7 +422,7 @@ window.AmberPhone = {
         <div class="set-row"><button class="pill-btn" data-x-sync>Sync now</button><button class="pill-btn" data-x-signout>Sign out</button></div></section>
       <section class="set-card"><h3>Downloads</h3><p>${downloaded.size} song${downloaded.size === 1 ? '' : 's'} saved on this device${dlBytes ? ` (${mb(dlBytes)})` : ''}, to play with no connection.</p>
         <div class="set-row"><a class="pill-btn" href="#/downloads">See downloads</a></div></section>
-      <section class="set-card"><h3>Install Amber</h3><p><b>iPhone or iPad:</b> open this page in Safari, tap Share, then Add to Home Screen.<br><b>Mac:</b> in Safari, choose File › Add to Dock. Or download the Mac app.<br><b>Android or Windows:</b> in Chrome or Edge, choose Install app from the menu.</p></section>
+      <section class="set-card"><h3>Install Amber</h3><p><b>iPhone or iPad:</b> open this page in Safari, tap Share, then Add to Home Screen.<br><b>Mac:</b> in Safari, choose File › Add to Dock. Or <a href="Amber-for-Mac.zip" download>download the Mac app</a>: unzip it and drag Amber into Applications. The first time you open it, macOS says it can’t check the app: open System Settings › Privacy &amp; Security and choose Open Anyway (Amber isn’t from the App Store yet).<br><b>Android or Windows:</b> in Chrome or Edge, choose Install app from the menu.</p></section>
       <section class="set-card"><h3>Privacy</h3><p>Amber has no server. Your music streams straight from your OneDrive to this device. Amber only reads your music and writes to its own folder, Apps/Amber. Lyrics come from LRCLIB and album covers from Apple’s iTunes catalog, looked up by song name.</p></section>
     </div>`;
   },
