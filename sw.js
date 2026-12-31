@@ -2,7 +2,7 @@
 //  • app files: served from cache, refreshed in the background (the app opens with no signal)
 //  • audio/ID?o=path: a downloaded copy if there is one, otherwise streamed from OneDrive (range by range, so seeking is instant)
 //  • art/ID.jpg: album covers from Amber's own folder (Apps/Amber/art), cached for good
-const VERSION = '20261230194158';
+const VERSION = '20261230203311';
 const SHELL = `amberx-shell-${VERSION}`;
 const BASE = new URL('./', self.registration.scope).href;
 const SHELL_FILES = ['./', 'index.html', 'everyone.js', 'scanner.js', 'id3.js', 'organize.js', 'path.js', 'touch.js', 'phone.css', 'everyone.css', 'config.js', 'app.js', 'store.js', 'ui.js', 'views.js', 'player.js', 'icons.js', 'lrclib.js', 'styles.css', 'favicon.svg', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
