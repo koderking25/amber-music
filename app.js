@@ -136,9 +136,24 @@ function renderSidebar() {
 }
 
 // ================================================================= player bar
+// Play/pause, shuffle and repeat only touch their own buttons: rebuilding the whole player for them
+// swallowed taps that landed mid-rebuild and made the cover flicker.
+function patchPlayer() {
+  const root = $('#player');
+  if (!root || root.dataset.track !== String(P.current)) return renderPlayer();
+  for (const b of $$('[data-act="toggle"]')) {
+    const big = !!b.closest('#fullplayer'), want = P.playing ? 'pause' : 'play';
+    if (b.dataset.icon !== want) { b.innerHTML = icon(want, big ? 46 : 18); b.dataset.icon = want; }
+    b.classList.toggle('loading', !!(P.loading && P.playing));
+    b.setAttribute('aria-label', P.playing ? 'Pause' : 'Play');
+  }
+  for (const b of $$('#player [data-act="shuffle"]')) b.classList.toggle('on', !!P.shuffle);
+  for (const b of $$('#player [data-act="repeat"]')) { b.classList.toggle('on', P.repeat !== 'off'); const w = P.repeat === 'one' ? 'repeat1' : 'repeat'; if (b.dataset.icon !== w) { b.innerHTML = icon(w, 18); b.dataset.icon = w; } }
+}
 function renderPlayer() {
   const t = S.byId.get(P.current);
   const vol = P.muted ? 0 : P.volume;
+  $('#player').dataset.track = String(P.current);
   $('#player').innerHTML = `
     <div class="np">${t ? `<div class="cov" data-fullplayer title="Open Now Playing">${trackArt(t)}</div>
       <div class="meta"><div class="n1"><a href="#/album/${t.al}">${esc(t.t)}</a></div><div class="n2"><a href="#/artist/${encodeURIComponent(t.ak)}">${esc(t.a)}</a></div></div>
@@ -147,7 +162,7 @@ function renderPlayer() {
       <div class="ctrl-btns">
         <button class="cbtn${P.shuffle ? ' on' : ''}" data-act="shuffle" title="Shuffle (S)">${icon('shuffle', 18)}</button>
         <button class="cbtn" data-act="prev" title="Previous (⌘←)">${icon('prev', 20)}</button>
-        <button class="pp${P.loading && P.playing ? ' loading' : ''}" data-act="toggle" title="Play (Space)">${icon(P.playing ? 'pause' : 'play', 18)}</button>
+        <button class="pp${P.loading && P.playing ? ' loading' : ''}" data-act="toggle" data-icon="${P.playing ? 'pause' : 'play'}" aria-label="${P.playing ? 'Pause' : 'Play'}" title="Play (Space)">${icon(P.playing ? 'pause' : 'play', 18)}</button>
         <button class="cbtn" data-act="next" title="Next (⌘→)">${icon('next', 20)}</button>
         <button class="cbtn${P.repeat !== 'off' ? ' on' : ''}" data-act="repeat" title="Repeat (R)">${icon(P.repeat === 'one' ? 'repeat1' : 'repeat', 18)}</button>
       </div>
@@ -204,6 +219,8 @@ function updateTime() {
   const p = pct();
   for (const bar of $$('#seekbar, #fp-seek')) {
     const f = $('.fill', bar), k = $('.knob', bar);
+    // glide between ticks while playing; jump straight there after a seek or a new song
+    if (f) bar.classList.toggle('snap', !P.playing || Math.abs(p - (parseFloat(f.style.width) || 0)) > 1.5);
     if (f) f.style.width = p + '%'; if (k) k.style.left = p + '%';
   }
   for (const el of $$('#t-cur, #fp-cur')) el.textContent = fmtTime(P.time);
@@ -224,7 +241,7 @@ addEventListener('pointerdown', (e) => {
   const live = () => (bar.isConnected ? bar : document.getElementById(bar.id)) || bar;
   const set = (ev) => {
     const b = live(), r = $('.track', b).getBoundingClientRect();
-    if (!r.width) return k;
+    if (!r.width) return P.duration ? P.time / P.duration : 0;
     const k = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width));
     $('.fill', b).style.width = k * 100 + '%'; $('.knob', b).style.left = k * 100 + '%'; b.classList.add('drag');
     if (isVol) setVolume(k);
@@ -306,7 +323,7 @@ function renderFull() {
           <div class="fp-btns">
             <button class="cbtn mini${P.shuffle ? ' on' : ''}" data-act="shuffle">${icon('shuffle', 22)}</button>
             <button class="cbtn mid" data-act="prev">${icon('prev', 34)}</button>
-            <button class="cbtn big" data-act="toggle">${icon(P.playing ? 'pause' : 'play', 46)}</button>
+            <button class="cbtn big${P.loading && P.playing ? ' loading' : ''}" data-act="toggle" data-icon="${P.playing ? 'pause' : 'play'}" aria-label="${P.playing ? 'Pause' : 'Play'}">${icon(P.playing ? 'pause' : 'play', 46)}</button>
             <button class="cbtn mid" data-act="next">${icon('next', 34)}</button>
             <button class="cbtn mini${P.repeat !== 'off' ? ' on' : ''}" data-act="repeat">${icon(P.repeat === 'one' ? 'repeat1' : 'repeat', 22)}</button>
           </div>
@@ -382,7 +399,7 @@ function syncFullButtons() {
   const sh = $('#fullplayer [data-act="shuffle"]'); if (sh) sh.classList.toggle('on', !!P.shuffle);
   const rp = $('#fullplayer [data-act="repeat"]'); if (rp) { rp.classList.toggle('on', P.repeat !== 'off'); rp.innerHTML = icon(P.repeat === 'one' ? 'repeat1' : 'repeat', 22); }
   const a = $('#fp-art'); if (a) a.classList.toggle('paused', !P.playing);
-  const b = $('#fullplayer [data-act="toggle"]'); if (b) b.innerHTML = icon(P.playing ? 'pause' : 'play', 46);
+  patchPlayer();
 }
 function fpPanel(t) { return fpTab === 'next' ? queueBody() : fpTab === 'lyrics' ? lyricsPanel(t) : fpInfo(t); }
 // ---- lyrics, Apple Music–style with an Amber twist: big bold lines, the sung line lit and filling with
@@ -635,7 +652,8 @@ onPlayer((w) => {
   if (w === 'sleep') { const el = $('#sleep-left'); const lbl = sleepLabel(); if (el && el.textContent !== lbl) renderPlayer(); else if (!el) renderPlayer(); return; }
   if (w === 'time') { if (isNative && Date.now() - lastPost > 5000) postState(); return updateTime(); }
   if (isNative && (w === 'state' || w === 'track')) postState();
-  if (w === 'track' || w === 'state' || (w === 'volume' && !dragging)) renderPlayer();
+  if (w === 'track' || (w === 'volume' && !dragging)) renderPlayer();
+  else if (w === 'state') patchPlayer();
   if (w === 'track' || w === 'queue' || w === 'state') { if (queueOpen) renderQueue(); }
   if (w === 'track' || w === 'state') {
     for (const b of $$('[data-shuffle]')) b.classList.toggle('on', ctxIsCurrent(b.dataset.shuffle) && P.shuffle);

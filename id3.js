@@ -80,7 +80,8 @@ export async function readTags(read, size) {
   const need = async (pos, n) => {
     if (pos >= bufAt && pos + n <= bufAt + buf.length) return true;
     if (size && pos >= size) return false;
-    const got = await read(pos, Math.max(n, CHUNK));
+    const upTo = tagEnd + 4096 - pos;   // the rest of the tag plus the first audio frame, when that's not far
+    const got = await read(pos, Math.max(n, CHUNK, pos < tagEnd && upTo <= 98304 ? upTo : 0));
     buf = got; bufAt = pos;
     return got.length >= Math.min(n, size ? size - pos : n);
   };

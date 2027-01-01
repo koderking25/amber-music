@@ -507,3 +507,9 @@ body.phone #fullplayer * { -webkit-tap-highlight-color: transparent; }
 
 /* covers on mix tiles: no extra colour filter on the phone (cheaper to scroll) */
 body.phone .mix-cover .bgimg { filter: none; }
+
+/* the progress bar glides between the player's ticks instead of stepping, but never lags your finger or a seek */
+body.phone #fullplayer .fp-ctl #fp-seek:not(.drag):not(.snap) .fill { transition: width .28s linear; }
+body.phone #fullplayer .fp-ctl #fp-seek:not(.drag):not(.snap) .knob { transition: left .28s linear, width .12s ease, height .12s ease; }
+body.phone #player #seekbar:not(.snap) .fill { transition: width .28s linear; }
+@media (prefers-reduced-motion: reduce) { body.phone #fp-seek .fill, body.phone #fp-seek .knob, body.phone #seekbar .fill { transition: none !important; } }

@@ -93,12 +93,13 @@ export function smartShuffle(ids, firstId = null) {
 }
 
 let listenAcc = 0, listenStart = 0, listenId = null, lastTick = 0;
+let slowTimer = 0, seekTo = null, seekPending = null, lastTap = 0;   // see play() and seek()
 function flushListen() { if (listenId) logListen(listenId, listenStart, listenAcc); listenId = null; listenAcc = 0; }
 function load(id, { autoplay = true, at = 0 } = {}) {
   const t = S.byId.get(id); if (!t) return;
   endFade(); retried = null;
   flushListen(); listenId = id; listenStart = Date.now(); lastTick = 0;
-  P.loopA = P.loopB = null;
+  P.loopA = P.loopB = null; seekTo = seekPending = null; clearTimeout(slowTimer); P.loading = false;
   // long tracks (shows, mixes, 20-min jazz) resume where you stopped
   const saved = S.state.positions?.[id];
   if (!at && t.du > 600 && saved > 30 && saved < t.du - 30) { at = saved; toastFn(`Resuming at ${Math.floor(saved / 60)}:${String(Math.floor(saved % 60)).padStart(2, '0')}`); }
@@ -123,18 +124,41 @@ function load(id, { autoplay = true, at = 0 } = {}) {
   saveSession();
 }
 
+// P.playing is what you asked for (the button flips the instant you tap it); the speaker catches up.
+// Late signals from the audio engine never flip it back: a tap is final until the next tap.
 export function play() {
+  lastTap = Date.now();
   if (!P.current) { if (P.seq.length) return load(P.seq[Math.max(0, P.pos)]); return; }
-  P.loading = true; emit('state');
   const d = cur();
-  d.play().then(() => { if (d !== cur()) return; P.playing = !d.paused; P.loading = false; emit('state'); }).catch((e) => {
+  P.playing = true; emit('state');
+  if (d.readyState < 3) slowSoon(d);
+  d.play().then(() => {
     if (d !== cur()) return;
-    P.loading = false;
-    P.playing = !d.paused;   // whatever the speaker is really doing
-    emit('state');
+    if (!P.playing) { d.pause(); return; }            // you paused while it was starting
+    settle();
+  }).catch((e) => {
+    if (d !== cur() || e?.name === 'AbortError') return;   // interrupted by your pause or a new song: nothing to undo
+    if (!d.paused) return;
+    P.playing = false; settle();
   });
+  pushPosition();
 }
-export function pause() { endFade(); cur().pause(); P.playing = false; emit('state'); saveSession(); }
+export function pause() { lastTap = Date.now(); endFade(); cur().pause(); P.playing = false; settle(); saveSession(); pushPosition(); }
+// the spinner only shows when the wait is long enough to notice, so quick taps never flicker it
+function slowSoon(d) { clearTimeout(slowTimer); slowTimer = setTimeout(() => { if (d === cur() && P.playing && (d.paused || d.readyState < 3 || d.seeking)) { P.loading = true; emit('state'); } }, 450); }
+function settle() { clearTimeout(slowTimer); if (P.loading) P.loading = false; emit('state'); }
+// the lock screen and Control Center scrubber
+let lastPush = 0;
+function pushPosition(force = true) {
+  if (!('mediaSession' in navigator) || !navigator.mediaSession.setPositionState) return;
+  if (!force && Date.now() - lastPush < 5000) return;
+  lastPush = Date.now();
+  const du = P.duration || cur().duration;
+  try {
+    navigator.mediaSession.playbackState = P.playing ? 'playing' : 'paused';
+    if (isFinite(du) && du > 0) navigator.mediaSession.setPositionState({ duration: du, playbackRate: P.rate || 1, position: Math.max(0, Math.min(P.time || 0, du)) });
+  } catch {}
+}
 function saveEverythingNow() {
   flushListen();
   if (P.current) S.state.session = { seq: P.seq.slice(0, 3000), order: P.order.slice(0, 3000), pos: P.pos, up: P.up, ctx: P.ctx, current: P.current, time: Math.floor(cur().currentTime || 0), shuffle: P.shuffle, repeat: P.repeat, playing: P.playing, savedAt: Date.now() };
@@ -145,13 +169,15 @@ addEventListener('pagehide', saveEverythingNow);
 addEventListener('beforeunload', saveEverythingNow);
 window.amberSaveNow = saveEverythingNow; // the Mac app calls this just before quitting
 setInterval(() => { if (listenAcc > 120) { const id = listenId; flushListen(); listenId = id; listenStart = Date.now(); } }, 60000);
-export function toggle() { P.playing ? pause() : play(); }
+export function toggle() { P.playing ? pause() : play(); }   // P.playing is your last tap, so quick taps alternate cleanly
 
 // Watchdog: if the sound stalls in the middle of a song (a hiccup reading the file, the network or the
 // Bluetooth route), pick up again exactly where it stopped instead of going silent.
 let wdPos = -1, wdSince = 0;
 setInterval(() => {
   const d = cur();
+  // the buttons say playing but the speaker stopped on its own (a call, the system took the audio): show the truth
+  if (P.playing && P.current && d.paused && !d.ended && !fading && d.src && Date.now() - lastTap > 2500 && !d.seeking) { P.playing = false; settle(); pushPosition(); }
   if (!P.playing || !P.current || d.paused || d.ended || fading || P.loopB != null) { wdPos = -1; wdSince = 0; return; }
   if (d.currentTime !== wdPos) { if (wdId !== P.current) { wdId = P.current; wdTries = 0; } wdPos = d.currentTime; wdSince = Date.now(); return; }
   const wait = 8000 * (1 + wdTries);
@@ -282,25 +308,43 @@ export function toggleShuffle() {
   emit('state'); emit('queue'); saveSession();
 }
 export function cycleRepeat() { dropPreload(); P.repeat = { off: 'all', all: 'one', one: 'off' }[P.repeat]; emit('state'); saveSession(); }
-export function seek(t) { if (!P.current) return; cur().currentTime = Math.max(0, Math.min(t, (P.duration || 1e9) - 0.25)); P.time = cur().currentTime; emit('time'); }
+// Seeking: the bar stays exactly where you let go while the audio catches up, and a burst of seeks
+// (dragging, tapping along the bar) only fetches the last spot instead of every one on the way.
+export function seek(t) {
+  if (!P.current) return;
+  const d = cur(), to = Math.max(0, Math.min(t, (P.duration || 1e9) - 0.25));
+  P.time = to; seekTo = to; lastTick = to;
+  if (d.seeking) seekPending = to; else { seekPending = null; try { d.currentTime = to; } catch {} }
+  if (P.playing) slowSoon(d);
+  emit('time'); pushPosition();
+}
 export function seekBy(d) { seek(cur().currentTime + d); }
 export function setVolume(v) { P.volume = Math.max(0, Math.min(1, v)); P.muted = false; applyVolume(); emit('volume'); localStorage.setItem('amber.vol', P.volume); }
 export function toggleMute() { P.muted = !P.muted; applyVolume(); emit('volume'); }
 
 // ---------------------------------------------------------------- engine events
 function wire(d) {
+  d.addEventListener('seeked', () => {
+    if (d !== cur()) return;
+    if (seekPending != null && Math.abs(seekPending - d.currentTime) > 0.5) { const to = seekPending; seekPending = null; try { d.currentTime = to; } catch {} return; }
+    seekPending = null; seekTo = null; P.time = d.currentTime; lastTick = d.currentTime;
+    if (!P.playing && !d.paused) d.pause();
+    settle(); emit('time');
+  });
   d.addEventListener('timeupdate', () => {
     if (d !== cur()) return;
+    if (seekTo != null && (d.seeking || Math.abs(d.currentTime - seekTo) > 1.5)) return;   // still moving to where you let go
     const dt = d.currentTime - lastTick; lastTick = d.currentTime;
     if (!d.paused && dt > 0 && dt < 2) listenAcc += dt / (P.rate || 1);
     if (P.loopB != null && d.currentTime >= P.loopB) { d.currentTime = P.loopA || 0; lastTick = d.currentTime; }
     const tr = S.byId.get(P.current);
     if (tr?.du > 600 && Math.abs(d.currentTime - (S.state.positions?.[P.current] || 0)) > 10) savePosition(P.current, d.currentTime > tr.du - 30 ? null : d.currentTime);
     // sound is coming out: make sure the buttons say so (covers any missed or out-of-order signal)
-    if (!d.paused && (!P.playing || P.loading) && d.currentTime > 0) { P.playing = true; P.loading = false; emit('state'); }
+    if (!d.paused && P.loading && d.currentTime > 0) settle();   // sound is coming out: drop the spinner
+    if (!d.paused && !P.playing) d.pause();                            // a late start after you paused: stop it
     P.time = d.currentTime;
     if (isFinite(d.duration) && d.duration > 0) P.duration = d.duration;
-    emit('time');
+    emit('time'); pushPosition(false);
     if (!counted && (P.time > 30 || (P.duration && P.time > P.duration * 0.5))) { counted = true; const t = S.byId.get(P.current); if (t) recordPlay(t); }
     const remain = P.duration - P.time;
     const cf = +(S.state.settings?.crossfade || 0);
@@ -309,10 +353,13 @@ function wire(d) {
     if (cf > 0 && !fading && remain <= cf && remain > 0.3 && preloadedId && !['track', 'album'].includes(P.sleep?.mode)) crossfade(cf);
   });
   d.addEventListener('ended', () => { if (d === cur() && !(fading && fadeFrom)) { if (fading) { fading = false; applyVolume(); } next(true); } });
-  d.addEventListener('waiting', () => { if (d === cur()) { P.loading = true; emit('state'); } });
-  d.addEventListener('playing', () => { if (d === cur()) { failStreak = 0; P.loading = false; P.playing = true; emit('state'); } });
-  d.addEventListener('play', () => { if (d === cur() && !P.playing) { P.playing = true; emit('state'); } });
-  d.addEventListener('pause', () => { if (d === cur() && !(fading && fadeFrom) && !d.ended) { P.playing = false; emit('state'); } });
+  d.addEventListener('waiting', () => { if (d === cur() && P.playing) slowSoon(d); });
+  d.addEventListener('canplay', () => { if (d === cur() && P.loading) settle(); });
+  d.addEventListener('playing', () => { if (d !== cur()) return; failStreak = 0; if (!P.playing) { d.pause(); return; } settle(); });
+  // started by something outside Amber (a headphone button the system handled itself): follow it
+  d.addEventListener('play', () => { if (d === cur() && !P.playing && !d.paused && Date.now() - lastTap > 1500) { P.playing = true; emit('state'); pushPosition(); } });
+  // paused by something outside Amber (a call, unplugging headphones): follow it, but never undo a play you just tapped
+  d.addEventListener('pause', () => { if (d === cur() && d.paused && !(fading && fadeFrom) && !d.ended && P.playing && Date.now() - lastTap > 1500) { P.playing = false; settle(); pushPosition(); } });
   d.addEventListener('error', () => {
     if (d !== cur()) { if (preloadedId && !fading) { preloadedId = null; d.removeAttribute('src'); } return; }
     if (!d.src) return;

@@ -3,7 +3,7 @@
 // answers the app's /api/* requests itself, and keeps likes, playlists and plays in sync between your
 // devices through Amber's own folder in your OneDrive (Apps/Amber). Songs stream straight from OneDrive (sw.js).
 import { lookupLyrics } from './lrclib.js';
-import { scanLibrary, coverFiles, hid } from './scanner.js';
+import { scanLibrary, coverFiles, hid, SCAN_V } from './scanner.js';
 
 const BASE = new URL('./', location.href).href;
 const AUTH = 'https://login.microsoftonline.com/consumers/oauth2/v2.0';
@@ -42,12 +42,14 @@ async function signIn(silent = false) {
   const hint = LS.get('who'); if (hint && silent) q.set('login_hint', hint);
   location.href = `${AUTH}/authorize?${q}`;
 }
+// the streaming worker renews the sign-in itself with this, because a locked iPhone freezes this page
+const saveAuth = (rt) => rt ? kvSet('auth', { rt, cid: clientId(), url: `${AUTH}/token`, scope: SCOPES }) : null;
 async function tokenCall(params) {
   const r = await fetch(`${AUTH}/token`, { signal: AbortSignal.timeout(20000), method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ client_id: clientId(), scope: SCOPES, ...params }) });
   const j = await r.json();
   if (!r.ok) throw Object.assign(new Error(j.error_description || j.error || 'sign-in failed'), { code: j.error });
   const tok = { access: j.access_token, exp: Date.now() + (j.expires_in - 120) * 1000, refresh: j.refresh_token || LS.get('tok')?.refresh };
-  LS.set('tok', tok); await kvSet('token', { access: tok.access, exp: tok.exp });
+  LS.set('tok', tok); await kvSet('token', { access: tok.access, exp: tok.exp }); await saveAuth(tok.refresh);
   return tok;
 }
 async function finishRedirect() {
@@ -62,6 +64,7 @@ async function finishRedirect() {
 }
 let refreshing = null;
 async function token() {
+  { const t0 = LS.get('tok'); if (!(t0?.access && t0.exp > Date.now())) { const k = await kvGet('token'), a = await kvGet('auth'); if (k?.access && k.exp > Date.now()) { LS.set('tok', { ...t0, access: k.access, exp: k.exp, refresh: a?.rt || t0?.refresh }); return k.access; } } }
   const t = LS.get('tok');
   if (t?.access && (t.exp > Date.now() || TEST)) return t.access;
   if (!t?.refresh || !navigator.onLine) return t?.access || null;
@@ -325,6 +328,7 @@ async function buildLibrary(onProgress) {
   const keepIds = new Set([...(st.likes || []), ...(local.pins || []), ...(st.playlists || []).flatMap((p) => p.tracks || [])]);
   const { lib, cache } = await scanLibrary({
     graph, folders: config.folders, prev, keepIds, onProgress,
+    onCheckpoint: (c) => gzipJSON(c).then((b) => localPut('scan.json.gz', b)).catch(() => {}),
     hasArt: async (id, key) => artKeys[id] === key,
     putArt,
   });
@@ -333,7 +337,7 @@ async function buildLibrary(onProgress) {
   await localPut('library.json.gz', libGz); await localPut('scan.json.gz', scanGz);
   await Store.put('library.json.gz', libGz);
   Store.put('scan.json.gz', scanGz).catch(() => {});
-  config.scannedAt = lib.scannedAt; LS.set('config', config);
+  config.scannedAt = lib.scannedAt; config.scanV = SCAN_V; LS.set('config', config);
   await Store.put('amber.json', JSON.stringify(config));
   return lib;
 }
@@ -400,17 +404,25 @@ function loadingScreen(text, pct, sub = '', o = {}) {
       ${o.step ? `<p class="x-step">${esc(o.step)}</p>` : ''}
       <h1 tabindex="-1" class="x-ltitle">${esc(o.title || 'Amber')}</h1>
       <p class="x-phase" aria-live="polite"></p>
+      <div class="x-pct" aria-hidden="true"><b></b><span class="x-when"></span></div>
       <div class="pg-bar" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100"><i></i></div>
       <p class="x-sub"></p>
+      <p class="x-note2"></p>
       <p class="x-tip" aria-hidden="true"></p>
     </div>`, 'x-load');
   }
   const q = (s) => el.querySelector(s);
   if (q('.x-phase').textContent !== text) q('.x-phase').textContent = text;
-  const bar = q('.pg-bar');
-  bar.hidden = pct == null;
-  if (pct != null) { bar.setAttribute('aria-valuenow', Math.round(pct * 100)); bar.firstChild.style.width = Math.max(2, Math.round(pct * 100)) + '%'; }
+  const bar = q('.pg-bar'), n = pct == null ? null : Math.floor(pct * 100);
+  bar.classList.toggle('busy', pct == null);
+  if (pct == null) { bar.removeAttribute('aria-valuenow'); bar.firstChild.style.width = ''; }
+  else { bar.setAttribute('aria-valuenow', n); bar.firstChild.style.width = Math.max(1, pct * 100).toFixed(1) + '%'; }
+  bar.setAttribute('aria-valuetext', [n == null ? null : `${n} percent`, o.when].filter(Boolean).join(', ') || 'Working');
+  q('.x-pct').hidden = n == null && !o.when;
+  q('.x-pct b').textContent = n == null ? '' : n + '%';
+  q('.x-when').textContent = o.when || '';
   q('.x-sub').textContent = sub;
+  q('.x-note2').textContent = o.note || '';
   q('.x-tip').textContent = o.tips ? '💡 ' + TIPS[Math.floor(Date.now() / 7000) % TIPS.length] : '';
 }
 // choose where your music is
@@ -457,16 +469,51 @@ async function folderPicker() {
     render();
   });
 }
-const PHASE = { finding: '🔍 Rummaging through your folders', reading: '📖 Reading the liner notes', organizing: '🗂️ Alphabetising like a record-store clerk', artwork: '🖼️ Dusting off the album covers', done: '✨ Done' };
-function scanScreen(p, t0) {
-  const pct = p.total ? p.done / p.total : null;
-  let sub = p.phase === 'finding' ? `${p.done.toLocaleString()} files found so far` : p.total ? `${p.done.toLocaleString()} of ${p.total.toLocaleString()}` : '';
-  if (p.phase === 'reading' && p.done > 50 && p.total) {
-    const rate = p.done / ((Date.now() - t0) / 1000), left = (p.total - p.done) / Math.max(1, rate);
-    sub += left > 90 ? ` · about ${Math.round(left / 60)} minutes left` : left > 10 ? ' · under 2 minutes left' : ' · nearly there';
-  }
-  if (p.phase === 'reading') sub += '. First time only, so grab a ☕ and keep this page open.';
-  loadingScreen(`${PHASE[p.phase] || 'Working'}…`, pct, sub, { step: 'Step 2 of 2', title: 'Building your library', tips: true });
+const PHASE = { finding: '🔍 Rummaging through your folders', reading: '🕵️ Figuring out who sings what', organizing: '📚 Putting every album back on the right shelf', artwork: '🖼️ Blowing the dust off your album covers', done: '✨ Done' };
+// How far along the whole job is. Reading the songs is most of the work, so it gets most of the bar.
+const WEIGHT = { finding: [0, 0.05], reading: [0.05, 0.85], organizing: [0.85, 0.87], artwork: [0.87, 1] };
+// Time left comes from how fast the last minute went (not since the start, which included listing
+// the whole OneDrive), and it's smoothed so the number doesn't jump around.
+const est = { phase: null, t: 0, samples: [], left: null, rate: null };
+function speed(p) {
+  const now = Date.now();
+  if (est.phase !== p.phase) Object.assign(est, { phase: p.phase, t: now, samples: [] });
+  est.samples.push([now, p.done]);
+  while (est.samples.length > 2 && now - est.samples[0][0] > 60000) est.samples.shift();
+  const [t0, d0] = est.samples[0], secs = (now - t0) / 1000;
+  if (secs < 8 || p.done - d0 < 10) return null;   // too early to tell
+  const r = (p.done - d0) / secs;
+  est.rate = est.rate == null ? r : est.rate * 0.7 + r * 0.3;
+  return est.rate;
+}
+function niceTime(s) {
+  if (s < 50) return 'Less than a minute left';
+  const m = Math.round(s / 60);
+  if (m < 60) return `About ${m} minute${m === 1 ? '' : 's'} left`;
+  const h = Math.floor(m / 60), mm = Math.round((m % 60) / 5) * 5;
+  return `About ${h} hour${h === 1 ? '' : 's'}${mm ? ` ${mm} min` : ''} left`;
+}
+function scanScreen(p) {
+  const [a, b] = WEIGHT[p.phase] || [0, 1];
+  const part = p.total ? Math.min(1, p.done / p.total) : 0;
+  const overall = p.phase === 'finding' ? null : a + (b - a) * part;
+  const rate = speed(p);
+  let left = null;
+  if (rate && p.total && (p.phase === 'reading' || p.phase === 'artwork')) {
+    left = (p.total - p.done) / rate;
+    // covers still to come after the songs: about one album per 12 songs, fetched at a similar speed
+    if (p.phase === 'reading') left += (p.total / 12) / rate;
+    est.left = est.left == null ? left : est.left * 0.8 + left * 0.2;   // smooth it
+    left = est.left;
+  } else if (p.phase !== est.lastPhase) est.left = null;
+  est.lastPhase = p.phase;
+  const count = p.phase === 'finding' ? `${p.done.toLocaleString()} files found so far`
+    : p.phase === 'reading' ? `${p.done.toLocaleString()} of ${p.total.toLocaleString()} songs`
+    : p.phase === 'artwork' && p.total ? `${p.done.toLocaleString()} of ${p.total.toLocaleString()} albums` : '';
+  const when = p.phase === 'finding' ? 'Counting your songs first…' : p.phase === 'organizing' ? 'Almost there…'
+    : left != null ? niceTime(left) : 'Working out the time left…';
+  loadingScreen(`${PHASE[p.phase] || 'Working'}…`, overall, count, { step: 'Step 2 of 2', title: 'Building your library', tips: true, when,
+    note: 'First time only. You can use your computer meanwhile, but keep this tab open and don’t let the computer sleep.' });
 }
 
 // ------------------------------------------------------------------ installing Amber as an app
@@ -577,7 +624,7 @@ document.addEventListener('click', async (e) => {
   const ui = () => import('./ui.js');
   if (e.target.closest('[data-x-install]')) { installNow(); return; }
   if (e.target.closest('[data-x-nope]')) { LS.set('installNope', Date.now()); (e.target.closest('.x-install-wrap') || e.target.closest('.x-install'))?.remove(); (await ui()).toast?.('No worries. It’s in Settings if you change your mind 👍'); return; }
-  if (e.target.closest('[data-x-signout]')) { LS.del('tok'); LS.del('config'); LS.del('remote'); LS.del('remoteTag'); await kvSet('token', null); for (const k of await caches.keys()) if (/^amberx-(data|art|lyrics)/.test(k)) await caches.delete(k); location.href = BASE; }
+  if (e.target.closest('[data-x-signout]')) { LS.del('tok'); LS.del('config'); LS.del('remote'); LS.del('remoteTag'); await kvSet('token', null); await kvSet('auth', null); for (const k of await caches.keys()) if (/^amberx-(data|art|lyrics)/.test(k)) await caches.delete(k); location.href = BASE; }
   if (e.target.closest('[data-x-sync]')) { await pullState(); (await ui()).toast?.(pending.length ? 'Couldn’t reach OneDrive — will try again soon' : 'Synced'); }
   if (e.target.closest('[data-x-rescan]')) { rescan(); (await ui()).toast?.('Looking for new music — you can keep listening'); setTimeout(() => dispatchEvent(new HashChangeEvent('hashchange')), 300); }
   if (e.target.closest('[data-x-folders]')) { const f = await folderPicker(); config.folders = f; LS.set('config', config); location.reload(); }
@@ -600,7 +647,7 @@ document.addEventListener('click', async (e) => {
   {
     const hadWorker = !!navigator.serviceWorker.controller, t0 = Date.now();
     let updatePending = false;
-    const applyUpdate = async () => { const pl = await import('./player.js').catch(() => null); if (!pl?.P?.playing) location.reload(); };
+    const applyUpdate = async () => { const pl = await import('./player.js').catch(() => null); if (!pl?.P?.playing && !rescanning && !$('#phone-gate')) location.reload(); };
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (!hadWorker) return; updatePending = true; if (Date.now() - t0 < 5000) location.reload(); else applyUpdate(); });
     document.addEventListener('visibilitychange', async () => { if (document.visibilityState !== 'visible') return; if (updatePending) return applyUpdate(); (await navigator.serviceWorker.getRegistration())?.update().catch(() => {}); });
     try { const reg = await navigator.serviceWorker.register('sw.js', { scope: './', updateViaCache: 'none' }); if (hadWorker) reg.update().catch(() => {}); }
@@ -616,7 +663,7 @@ document.addEventListener('click', async (e) => {
   let tk = await token();
   if (!tk && navigator.onLine) { if (LS.get('tok')?.refresh === null && LS.get('who')) return signIn(true); return welcome(); }
   if (!LS.get('who') && tk) graph('/me?$select=userPrincipalName,mail').then((r) => r.json()).then((j) => j.userPrincipalName && LS.set('who', j.userPrincipalName)).catch(() => {});
-  await kvSet('token', { access: tk, exp: LS.get('tok')?.exp || 0 });
+  await kvSet('token', { access: tk, exp: LS.get('tok')?.exp || 0 }); await saveAuth(LS.get('tok')?.refresh);
   if (TEST) { await kvSet('test', 1); await kvSet('graphBase', GRAPH); }
 
   try {
@@ -634,8 +681,8 @@ document.addEventListener('click', async (e) => {
     if (libBlob) useLibrary(await gunzipJSON(libBlob));
     else {
       const t0 = Date.now();
-      scanScreen({ phase: 'finding', done: 0, total: 0 }, t0);
-      const lib = await buildLibrary((p) => scanScreen(p, t0));
+      scanScreen({ phase: 'finding', done: 0, total: 0 });
+      const lib = await buildLibrary((p) => scanScreen(p));
       useLibrary(lib);
       if (!lib.tracks.length) { config = null; LS.del('config'); return welcome('No songs in those folders 🤔 Amber plays MP3, M4A, AAC, WAV, FLAC and OGG files. Try another folder?'); }
     }
@@ -660,7 +707,8 @@ document.addEventListener('click', async (e) => {
   for (const id of local.pins || []) if (!downloaded.has(id) && !dlQueue.includes(id)) dlQueue.push(id);
   pumpDownloads();
   // new music: look again once a day while Amber is open
-  if (navigator.onLine && Date.now() - (config.scannedAt || 0) > 20 * 3600e3) setTimeout(() => rescan(), 15000);
+  // and straight away (in the background) if this library was made by an older scanner that missed song details
+  if (navigator.onLine && (config.scanV !== SCAN_V || Date.now() - (config.scannedAt || 0) > 20 * 3600e3)) setTimeout(() => rescan(), config.scanV !== SCAN_V ? 5000 : 15000);
   setInterval(() => { if (document.visibilityState === 'visible') pullState(); }, 20000);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pullState(); else syncState(); });
   addEventListener('online', () => { syncState(); pumpDownloads(); });

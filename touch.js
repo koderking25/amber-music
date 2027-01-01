@@ -135,7 +135,7 @@ document.addEventListener('touchstart', (e) => {
   };
   document.addEventListener('touchstart', (e) => {
     const fp = e.target.closest('#fullplayer'); if (!fp || fp.hidden || fp.classList.contains('closing') || e.touches.length !== 1) return;
-    if (e.target.closest('.bar, input, .fp-list')) return;       // progress/volume bars and the queue list keep their own gestures
+    if (e.target.closest('.bar, .scrub-row, input, .fp-list')) return;   // progress/volume bars (and the times beside them) and the queue list keep their own gestures
     const inner = $('.fp-inner', fp); if (inner && inner.scrollTop > 0) return;
     const t = e.touches[0];
     s = { fp, inner, y0: t.clientY, x0: t.clientX, dy: 0, on: false, dir: null, pts: [[t.clientY, e.timeStamp]] };

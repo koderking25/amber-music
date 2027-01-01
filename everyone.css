@@ -203,3 +203,16 @@ body.everyone:not(.phone) #phone-gate { font-size: 16px; }
 @media (prefers-reduced-motion: reduce) {
   #phone-gate.x *, #phone-gate.x .x-blobs i, #x-sheet[open] { animation: none !important; }
 }
+
+/* ---------- progress: big percent, time left, and a moving bar while the total isn't known yet */
+.x-pct { width: 100%; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-top: 6px; }
+.x-pct[hidden] { display: none; }
+.x-pct b { font: 800 44px/1 -apple-system, BlinkMacSystemFont, sans-serif; letter-spacing: -.04em; font-variant-numeric: tabular-nums; background: var(--x-grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+#phone-gate .x-when { font: 600 16px/1.3 -apple-system, sans-serif; color: #f5f5f7; text-align: right; }
+.x-pct b:empty + .x-when { width: 100%; text-align: center; }
+#phone-gate.x .pg-bar { height: 12px; border-radius: 6px; }
+#phone-gate.x .pg-bar i { border-radius: 6px; }
+#phone-gate.x .pg-bar.busy i { width: 30% !important; animation: xbusy 1.4s ease-in-out infinite; }
+@keyframes xbusy { from { margin-left: -30%; } to { margin-left: 100%; } }
+#phone-gate .x-note2 { font-size: 13px; color: rgba(245,245,247,.5); max-width: 26em; }
+#phone-gate .x-note2:empty { display: none; }

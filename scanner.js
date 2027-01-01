@@ -7,7 +7,7 @@
 import { readTags, readPicture } from './id3.js';
 import { organize, pickFolderImage, COLLECTIONS as MAC_COLLECTIONS } from './organize.js';
 
-export const SCAN_V = 1;
+export const SCAN_V = 2;   // 2: song details are read again (version 1 couldn't get download links, so many songs had none)
 const AUDIO = /\.(mp3|m4a|aac|wav|flac|ogg|opus)$/i;
 const TAGGED = /\.mp3$/i;
 const IMG = /\.(jpe?g|png)$/i;
@@ -56,7 +56,7 @@ async function graphJSON(graph, path, opts) {
 // every file under a folder: [{ id, name, size, mtime, path }] with paths relative to the top of your OneDrive
 async function listFolder(graph, folder, onPage) {
   const out = [];
-  const sel = '$select=id,name,size,file,folder,parentReference,lastModifiedDateTime,deleted';
+  const sel = '$select=id,name,size,file,folder,parentReference,lastModifiedDateTime,deleted&$top=1000';
   let url = folder.id ? `/me/drive/items/${folder.id}/delta?${sel}` : `/me/drive/root/delta?${sel}`;
   const paths = new Map();   // folder id → path (in case a page doesn't carry parentReference.path)
   if (folder.id) paths.set(folder.id, folder.path || '');
@@ -83,13 +83,14 @@ async function downloadUrls(graph, ids) {
   const res = new Map();
   for (let attempt = 0; attempt < 4 && ids.some((id) => !res.has(id)); attempt++) {
     const want = ids.filter((id) => !res.has(id));
-    const body = { requests: want.map((id, k) => ({ id: String(k), method: 'GET', url: `/me/drive/items/${id}?$select=id,size,@microsoft.graph.downloadUrl` })) };
+    const body = { requests: want.map((id, k) => ({ id: String(k), method: 'GET', url: `/me/drive/items/${id}?$select=id,size,content.downloadUrl` })) };
     let j;
     try { j = await graphJSON(graph, '/$batch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); } catch { await sleep(1500 * (attempt + 1)); continue; }
     let wait = 0;
     for (const r of j.responses || []) {
       const id = want[+r.id];
-      if (r.status === 200 && r.body?.['@microsoft.graph.downloadUrl']) res.set(id, r.body['@microsoft.graph.downloadUrl']);
+      const link = r.body?.['@microsoft.graph.downloadUrl'] || r.body?.['@content.downloadUrl'];
+      if (r.status === 200 && link) res.set(id, link);
       else if (r.status === 404) res.set(id, null);
       else if (r.status === 429) wait = Math.max(wait, Number(r.headers?.['Retry-After']) || 2);
     }
@@ -166,17 +167,20 @@ export async function scanLibrary(opts) {
   const todo = [];
   for (const f of audio) {
     const old = prev[f.id];
-    if (old && old.s === f.size && old.m === f.mtime && old.t) items[f.id] = { ...old, p: f.path };
+    if (old && old.s === f.size && old.m === f.mtime && old.t && !old.retry) items[f.id] = { ...old, p: f.path };
     else if (!TAGGED.test(f.name)) items[f.id] = { p: f.path, s: f.size, m: f.mtime, t: { bad: true } };
     else todo.push(f);
   }
   Object.assign(P, { phase: 'reading', done: audio.length - todo.length, total: audio.length }); tell();
+  let lastSave = Date.now();
+  const links = new Map();   // file id → { u: download link, at } (links last about an hour)
   const groups = []; for (let i = 0; i < todo.length; i += 20) groups.push(todo.slice(i, i + 20));
-  await pool(groups, 3, async (g) => {
+  await pool(groups, 6, async (g) => {   // 6 groups × 4 songs = 24 songs read at once
     const urls = await downloadUrls(graph, g.map((f) => f.id));
+    for (const [id, u] of urls) if (u) links.set(id, { u, at: Date.now() });
     await pool(g, 4, async (f) => {
       const url = urls.get(f.id);
-      let rec = { p: f.path, s: f.size, m: f.mtime, t: { bad: true } };
+      let rec = { p: f.path, s: f.size, m: f.mtime, t: { bad: true }, retry: 1 };   // couldn't read it: try again next scan
       if (url) {
         try {
           const { tags, pic } = await readTags(reader(url, f.size), f.size);
@@ -185,6 +189,7 @@ export async function scanLibrary(opts) {
       }
       items[f.id] = rec;
       P.done++; if (P.done % 25 === 0 || P.done === P.total) tell();
+      if (opts.onCheckpoint && Date.now() - lastSave > 60000) { lastSave = Date.now(); opts.onCheckpoint({ v: SCAN_V, at: lastSave, items: { ...items } }); }
     });
   });
 
@@ -206,9 +211,19 @@ export async function scanLibrary(opts) {
   // 4. covers: a picture in the folder first, else the one inside the album's first songs
   const artJobs = albums.filter((a) => a.img || a.emb?.length);
   Object.assign(P, { phase: 'artwork', done: 0, total: artJobs.length }); tell();
-  const urlCache = new Map();
-  const urlFor = async (id) => { if (!urlCache.has(id)) { const m = await downloadUrls(graph, [id]); urlCache.set(id, m.get(id) || null); } return urlCache.get(id); };
-  await pool(artJobs, 4, async (al) => {
+  const fresh = (id) => { const l = links.get(id); return l && Date.now() - l.at < 40 * 60e3 ? l.u : undefined; };
+  const urlFor = async (id) => { let u = fresh(id); if (u === undefined) { const m = await downloadUrls(graph, [id]); u = m.get(id) || null; if (u) links.set(id, { u, at: Date.now() }); } return u; };
+  {   // links for every cover we'll need, 20 per request, before starting
+    const want = new Set();
+    for (const al of artJobs) {
+      if (al.img) { const f = imgByPath.get(al.img); if (f) want.add(f.id); }
+      const hit = (al.emb || []).map((file) => byFile.get(file)).find((h) => h?.it.pic); if (hit) want.add(hit.id);
+    }
+    const ids = [...want].filter((id) => fresh(id) === undefined), chunks = [];
+    for (let i = 0; i < ids.length; i += 20) chunks.push(ids.slice(i, i + 20));
+    await pool(chunks, 4, async (c) => { const m = await downloadUrls(graph, c).catch(() => new Map()); for (const [id, u] of m) if (u) links.set(id, { u, at: Date.now() }); });
+  }
+  await pool(artJobs, 8, async (al) => {
     try {
       const key = al.img || (al.emb || []).join('|');
       if (await opts.hasArt?.(al.id, key)) { al.art = true; return; }
