@@ -2,7 +2,7 @@
 //  • app files: served from cache, refreshed in the background (the app opens with no signal)
 //  • audio/ID?o=path: a downloaded copy if there is one, otherwise streamed from OneDrive (range by range, so seeking is instant)
 //  • art/ID.jpg: album covers from Amber's own folder (Apps/Amber/art), cached for good
-const VERSION = '20270101000025';
+const VERSION = '20270101193419';
 const SHELL = `amberx-shell-${VERSION}`;
 const BASE = new URL('./', self.registration.scope).href;
 const SHELL_FILES = ['./', 'index.html', 'everyone.js', 'scanner.js', 'id3.js', 'organize.js', 'path.js', 'touch.js', 'phone.css', 'everyone.css', 'config.js', 'app.js', 'store.js', 'ui.js', 'views.js', 'player.js', 'icons.js', 'lrclib.js', 'styles.css', 'favicon.svg', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
@@ -58,9 +58,12 @@ async function token() {
 // path: a file in your OneDrive, or "@app/…" for one in Amber's own folder
 async function graphItem(path) {
   const tk = await token(); if (!tk) throw new Error('no token');
-  const where = path.startsWith('@app/') ? `special/approot:/${enc(path.slice(5))}` : `root:/${enc(path)}`;
+  // "@id/<drive>/<item>": a song in a folder someone shared with you
+  const where = path.startsWith('@app/') ? `me/drive/special/approot:/${enc(path.slice(5))}`
+    : path.startsWith('@id/') ? (([d, ...r]) => `drives/${encodeURIComponent(d)}/items/${encodeURIComponent(r.join('/'))}`)(path.slice(4).split('/'))
+    : `me/drive/root:/${enc(path)}`;
   const base = (await kvGet('graphBase')) || 'https://graph.microsoft.com/v1.0';
-  const r = await fetch(`${base}/me/drive/${where}?select=size,@microsoft.graph.downloadUrl`, { headers: { Authorization: 'Bearer ' + tk } });
+  const r = await fetch(`${base}/${where}?select=size,@microsoft.graph.downloadUrl`, { headers: { Authorization: 'Bearer ' + tk } });
   if (r.status === 404) return null;
   if (!r.ok) throw new Error('graph ' + r.status);
   const j = await r.json(); return { url: j['@microsoft.graph.downloadUrl'], size: j.size || 0 };

@@ -53,11 +53,17 @@ async function graphJSON(graph, path, opts) {
   }
 }
 
+// files in folders someone shared with you live in their OneDrive: file id → that drive
+const driveOf = new Map();
+const itemUrl = (id) => driveOf.has(id) ? `/drives/${encodeURIComponent(driveOf.get(id))}/items/${encodeURIComponent(id)}` : `/me/drive/items/${id}`;
 // every file under a folder: [{ id, name, size, mtime, path }] with paths relative to the top of your OneDrive
+// (for a shared folder: relative to the folder itself, starting with its name)
 async function listFolder(graph, folder, onPage) {
   const out = [];
   const sel = '$select=id,name,size,file,folder,parentReference,lastModifiedDateTime,deleted&$top=1000';
-  let url = folder.id ? `/me/drive/items/${folder.id}/delta?${sel}` : `/me/drive/root/delta?${sel}`;
+  const shared = !!folder.drive;
+  let url = shared ? `/drives/${encodeURIComponent(folder.drive)}/items/${encodeURIComponent(folder.id)}/delta?${sel}`
+    : folder.id ? `/me/drive/items/${folder.id}/delta?${sel}` : `/me/drive/root/delta?${sel}`;
   const paths = new Map();   // folder id → path (in case a page doesn't carry parentReference.path)
   if (folder.id) paths.set(folder.id, folder.path || '');
   while (url) {
@@ -65,12 +71,17 @@ async function listFolder(graph, folder, onPage) {
     for (const it of j.value || []) {
       if (it.deleted) continue;
       const pref = it.parentReference || {};
-      let parent = pref.path != null ? pref.path.replace(/^\/drive\/root:?/, '').replace(/^\//, '') : paths.get(pref.id);
+      // the shared folder itself (its path in the owner's OneDrive means nothing here)
+      if (shared && it.id.toLowerCase() === String(folder.id).toLowerCase()) { paths.set(it.id, folder.path || folder.name || ''); continue; }
+      let parent = !shared && pref.path != null ? pref.path.replace(/^\/drive\/root:?/, '').replace(/^\//, '') : paths.get(pref.id);
       if (parent == null) parent = '';
       const p = parent ? `${parent}/${it.name}` : it.name;
       if (it.folder) { paths.set(it.id, it.root ? '' : p); continue; }
       if (!it.file) continue;
-      if (AUDIO.test(it.name) || IMG.test(it.name)) out.push({ id: it.id, name: it.name, size: it.size || 0, mtime: Date.parse(it.lastModifiedDateTime) || 0, path: p });
+      if (AUDIO.test(it.name) || IMG.test(it.name)) {
+        if (shared) driveOf.set(it.id, folder.drive);
+        out.push({ id: it.id, name: it.name, size: it.size || 0, mtime: Date.parse(it.lastModifiedDateTime) || 0, path: p });
+      }
     }
     onPage?.(out.length);
     url = j['@odata.nextLink'] || null;
@@ -83,7 +94,7 @@ async function downloadUrls(graph, ids) {
   const res = new Map();
   for (let attempt = 0; attempt < 4 && ids.some((id) => !res.has(id)); attempt++) {
     const want = ids.filter((id) => !res.has(id));
-    const body = { requests: want.map((id, k) => ({ id: String(k), method: 'GET', url: `/me/drive/items/${id}?$select=id,size,content.downloadUrl` })) };
+    const body = { requests: want.map((id, k) => ({ id: String(k), method: 'GET', url: `${itemUrl(id)}?$select=id,size,content.downloadUrl` })) };
     let j;
     try { j = await graphJSON(graph, '/$batch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); } catch { await sleep(1500 * (attempt + 1)); continue; }
     let wait = 0;
@@ -149,6 +160,7 @@ export async function scanLibrary(opts) {
   tell();
 
   // 1. list
+  driveOf.clear();
   const seenIds = new Set(), files = [];
   for (const f of folders) {
     const list = await listFolder(graph, f, (n) => { P.done = files.length + n; tell(); });
@@ -197,7 +209,7 @@ export async function scanLibrary(opts) {
   Object.assign(P, { phase: 'organizing', done: 0, total: 0 }); tell();
   const byFile = new Map();
   const raw = Object.entries(items).map(([id, it]) => {
-    const r = { id, file: '/' + it.p, size: it.s, mtime: it.m, tags: it.t || { bad: true } };
+    const r = { id, file: '/' + it.p, size: it.s, mtime: it.m, tags: it.t || { bad: true }, ...(driveOf.has(id) ? { q: `@id/${driveOf.get(id)}/${id}` } : {}) };
     byFile.set(r.file, { id, it }); return r;
   });
   raw.sort((a, b) => (/possible duplicates/i.test(a.file) - /possible duplicates/i.test(b.file)) || a.file.localeCompare(b.file));
@@ -250,7 +262,7 @@ export async function scanLibrary(opts) {
   const lib = {
     version: 1, scannedAt: Date.now(), collections: COLLECTIONS, everyone: 1, phone: 1,
     albums: albums.map(({ dir, img, emb, syn, ...a }) => a),
-    tracks: tracks.map(({ dir, alt, pic, alb, grp, rip, p, o, s, m, mp, ...t }) => ({ ...t, ad: m, od: 1, op: fileOf.get(t.i)?.file.slice(1) || o })),
+    tracks: tracks.map(({ dir, alt, pic, alb, grp, rip, p, o, s, m, mp, ...t }) => ({ ...t, ad: m, od: 1, op: fileOf.get(t.i)?.q || fileOf.get(t.i)?.file.slice(1) || o })),
     stats: { files: audio.length, tracks: tracks.length, dupes, albums: albums.length },
     artistInfo: {}, related: {},
   };

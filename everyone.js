@@ -7,8 +7,12 @@ import { scanLibrary, coverFiles, hid, SCAN_V } from './scanner.js';
 
 const BASE = new URL('./', location.href).href;
 const AUTH = 'https://login.microsoftonline.com/consumers/oauth2/v2.0';
-const SCOPES = 'openid offline_access User.Read Files.Read Files.ReadWrite.AppFolder';
+// Files.Read.All lets Amber see folders other people shared with you (it still only reads them)
+const SCOPES_OLD = 'openid offline_access User.Read Files.Read Files.ReadWrite.AppFolder';
+const SCOPES_WIDE = 'openid offline_access User.Read Files.Read Files.Read.All Files.ReadWrite.AppFolder';
 const enc = (p) => p.split('/').map(encodeURIComponent).join('/');
+// where a song lives: a path in your OneDrive, or "@id/<drive>/<item>" for one in a folder someone shared with you
+const itemPath = (op) => op.startsWith('@id/') ? (([d, ...r]) => `/drives/${encodeURIComponent(d)}/items/${encodeURIComponent(r.join('/'))}`)(op.slice(4).split('/')) : `/me/drive/root:/${enc(op)}`;
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const LS = {
@@ -19,6 +23,10 @@ const LS = {
 // test mode (on this computer only): a token is put in by hand and Amber's own folder is kept in the browser
 const TEST = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) && (new URLSearchParams(location.search).has('test') || LS.get('test'));
 if (TEST) LS.set('test', 1);
+// people who signed in before shared folders worked keep the permissions they agreed to, until they ask to see shared folders
+if (LS.get('tok')?.refresh && !LS.get('scope')) LS.set('scope', SCOPES_OLD);
+const scopes = () => LS.get('scope') || SCOPES_WIDE;
+const canSeeShared = () => TEST ? !LS.get('testNoShare') : scopes().includes('Files.Read.All');
 const clientId = () => (window.AMBER_CONFIG?.clientId || '').trim();
 // in test mode a stand-in for OneDrive on this computer answers instead (no account involved)
 const GRAPH = TEST ? 'http://127.0.0.1:47852/v1.0' : 'https://graph.microsoft.com/v1.0';
@@ -32,22 +40,24 @@ async function kvGet(k) { const db = await idb(); return new Promise((ok) => { c
 
 // ------------------------------------------------------------------ Microsoft sign-in (PKCE: no passwords or secrets ever pass through Amber)
 const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-async function signIn(silent = false) {
+async function signIn(silent = false, wide = false) {
   const verifier = b64url(crypto.getRandomValues(new Uint8Array(48)));
   const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
   const st = b64url(crypto.getRandomValues(new Uint8Array(12)));
-  LS.set('pkce', { verifier, state: st, silent });
-  const q = new URLSearchParams({ client_id: clientId(), response_type: 'code', redirect_uri: BASE, scope: SCOPES, code_challenge: challenge, code_challenge_method: 'S256', state: st, response_mode: 'query' });
-  if (silent) q.set('prompt', 'none'); else q.set('prompt', 'select_account');
-  const hint = LS.get('who'); if (hint && silent) q.set('login_hint', hint);
+  const scope = wide ? SCOPES_WIDE : scopes();
+  LS.set('pkce', { verifier, state: st, silent, scope });
+  const q = new URLSearchParams({ client_id: clientId(), response_type: 'code', redirect_uri: BASE, scope, code_challenge: challenge, code_challenge_method: 'S256', state: st, response_mode: 'query' });
+  if (silent) q.set('prompt', 'none'); else if (!wide) q.set('prompt', 'select_account');
+  const hint = LS.get('who'); if (hint && (silent || wide)) q.set('login_hint', hint);
   location.href = `${AUTH}/authorize?${q}`;
 }
 // the streaming worker renews the sign-in itself with this, because a locked iPhone freezes this page
-const saveAuth = (rt) => rt ? kvSet('auth', { rt, cid: clientId(), url: `${AUTH}/token`, scope: SCOPES }) : null;
+const saveAuth = (rt) => rt ? kvSet('auth', { rt, cid: clientId(), url: `${AUTH}/token`, scope: scopes() }) : null;
 async function tokenCall(params) {
-  const r = await fetch(`${AUTH}/token`, { signal: AbortSignal.timeout(20000), method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ client_id: clientId(), scope: SCOPES, ...params }) });
+  const r = await fetch(`${AUTH}/token`, { signal: AbortSignal.timeout(20000), method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ client_id: clientId(), scope: scopes(), ...params }) });
   const j = await r.json();
   if (!r.ok) throw Object.assign(new Error(j.error_description || j.error || 'sign-in failed'), { code: j.error });
+  if (params.scope) LS.set('scope', params.scope);
   const tok = { access: j.access_token, exp: Date.now() + (j.expires_in - 120) * 1000, refresh: j.refresh_token || LS.get('tok')?.refresh };
   LS.set('tok', tok); await kvSet('token', { access: tok.access, exp: tok.exp }); await saveAuth(tok.refresh);
   return tok;
@@ -59,7 +69,7 @@ async function finishRedirect() {
   history.replaceState(null, '', BASE + location.hash);
   if (q.has('error')) return { error: q.get('error'), silent: pk?.silent };
   if (!pk || pk.state !== q.get('state')) return { error: 'state_mismatch' };
-  await tokenCall({ grant_type: 'authorization_code', code: q.get('code'), redirect_uri: BASE, code_verifier: pk.verifier });
+  await tokenCall({ grant_type: 'authorization_code', code: q.get('code'), redirect_uri: BASE, code_verifier: pk.verifier, ...(pk.scope ? { scope: pk.scope } : {}) });
   return { ok: true };
 }
 let refreshing = null;
@@ -296,7 +306,7 @@ async function pumpDownloads() {
     (async () => {
       try {
         const op = pathOf.get(id); if (!op) return;
-        const url = (await (await graph(`/me/drive/root:/${enc(op)}?select=@microsoft.graph.downloadUrl`)).json())['@microsoft.graph.downloadUrl'];
+        const url = (await (await graph(`${itemPath(op)}?select=@microsoft.graph.downloadUrl`)).json())['@microsoft.graph.downloadUrl'];
         const a = await fetch(url); if (!a.ok) throw new Error(a.status);
         const blob = await a.blob();
         await (await caches.open('amberx-audio')).put(BASE + 'audio/' + id, new Response(blob, { headers: { 'Content-Type': blob.type || 'audio/mpeg', 'Content-Length': String(blob.size) } }));
@@ -425,19 +435,25 @@ function loadingScreen(text, pct, sub = '', o = {}) {
   q('.x-note2').textContent = o.note || '';
   q('.x-tip').textContent = o.tips ? '💡 ' + TIPS[Math.floor(Date.now() / 7000) % TIPS.length] : '';
 }
-// choose where your music is
+// choose where your music is: your own folders, or ones other people shared with you
+const SHARED = { kind: 'shared', id: null, path: '', name: 'Shared with you' };
 async function folderPicker() {
   return new Promise((done) => {
+    const resume = LS.get('pickResume'); LS.del('pickResume');
     let stack = [{ id: null, path: '', name: 'OneDrive' }];
-    const chosen = new Map((config?.folders || []).filter((f) => f.id).map((f) => [f.id, f]));
+    const chosen = new Map((resume?.chosen || config?.folders || []).filter((f) => f.id).map((f) => [f.id, f]));
+    if (resume) stack.push(SHARED);
     const goLabel = () => chosen.size ? `Let’s go with ${chosen.size} folder${chosen.size === 1 ? '' : 's'} →` : 'Tick a folder to start';
+    const crumb = (f, i) => i === 0 ? '☁️ ' + esc(f.name) : f.kind === 'shared' ? '👥 ' + esc(f.name) : esc(f.name);
+    // Amber needs one more permission to read folders shared with you: ask Microsoft, then come back here
+    const askWide = () => { LS.set('pickResume', { chosen: [...chosen.values()] }); signIn(false, true); };
     const render = async () => {
       const cur = stack[stack.length - 1];
       const el = screen(`<div class="x-picker">
         <p class="x-step">Step 1 of 2</p>
         <h2 tabindex="-1">Where do you keep the good stuff? 🎶</h2>
         <p class="x-lede">Tick the folders with your music. Amber peeks inside every folder within them, so no need to tidy up first.</p>
-        <nav class="x-crumbs" aria-label="Folder path">${stack.map((f, i) => i === stack.length - 1 ? `<span aria-current="location">${i ? '' : '☁️ '}${esc(f.name)}</span>` : `<button data-crumb="${i}">${i ? '' : '☁️ '}${esc(f.name)}</button><span aria-hidden="true">›</span>`).join('')}</nav>
+        <nav class="x-crumbs" aria-label="Folder path">${stack.map((f, i) => i === stack.length - 1 ? `<span aria-current="location">${crumb(f, i)}</span>` : `<button data-crumb="${i}">${crumb(f, i)}</button><span aria-hidden="true">›</span>`).join('')}</nav>
         <div class="pg-list" id="pg-list" aria-busy="true"><div class="pg-spin" aria-hidden="true"></div></div>
         <div class="x-pickfoot">
           <button class="x-btn x-primary" id="pg-go" ${chosen.size ? '' : 'disabled'}>${goLabel()}</button>
@@ -447,24 +463,65 @@ async function folderPicker() {
       el.querySelector('#pg-all').onclick = () => done([{ id: null, path: '', name: 'OneDrive' }]);
       el.querySelector('#pg-go').onclick = () => done([...chosen.values()]);
       el.querySelector('.x-crumbs').onclick = (e) => { const c = e.target.closest('[data-crumb]'); if (c) { stack = stack.slice(0, +c.dataset.crumb + 1); render(); } };
-      let kids = [], failed = false;
+      const list = el.querySelector('#pg-list');
+      let kids = [], failed = false, locked = false;
       try {
-        const url = cur.id ? `/me/drive/items/${cur.id}/children?$select=id,name,folder&$top=999` : '/me/drive/root/children?$select=id,name,folder&$top=999';
-        const r = await graph(url); kids = ((await r.json()).value || []).filter((x) => x.folder).sort((a, b) => a.name.localeCompare(b.name));
+        if (cur.kind === 'shared') {
+          if (!canSeeShared()) locked = true;
+          else {
+            const r = await graph('/me/drive/sharedWithMe?$top=200');
+            if (r.status === 401 || r.status === 403) locked = true;
+            else if (!r.ok) throw new Error(r.status);
+            else kids = ((await r.json()).value || []).filter((x) => x.remoteItem?.folder).map((x) => ({
+              id: x.remoteItem.id, name: x.name || x.remoteItem.name, drive: x.remoteItem.parentReference?.driveId,
+              count: x.remoteItem.folder.childCount, from: x.remoteItem.shared?.owner?.user?.displayName || x.remoteItem.createdBy?.user?.displayName || '',
+            })).filter((k) => k.drive);
+          }
+        } else {
+          const url = cur.drive ? `/drives/${encodeURIComponent(cur.drive)}/items/${encodeURIComponent(cur.id)}/children?$select=id,name,folder,remoteItem&$top=999`
+            : cur.id ? `/me/drive/items/${cur.id}/children?$select=id,name,folder,remoteItem&$top=999` : '/me/drive/root/children?$select=id,name,folder,remoteItem&$top=999';
+          const r = await graph(url);
+          if (cur.drive && (r.status === 401 || r.status === 403)) locked = true;
+          else if (!r.ok) throw new Error(r.status);
+          else kids = ((await r.json()).value || []).map((x) =>
+            x.folder ? { id: x.id, name: x.name, drive: cur.drive, count: x.folder.childCount }
+            // a shared folder you added to your files (“Add shortcut to My files”)
+            : x.remoteItem?.folder && x.remoteItem.parentReference?.driveId ? { id: x.remoteItem.id, name: x.name, drive: x.remoteItem.parentReference.driveId, count: x.remoteItem.folder.childCount, shortcut: true }
+            : null).filter(Boolean);
+        }
+        kids.sort((a, b) => a.name.localeCompare(b.name));
       } catch { failed = true; }
-      const list = el.querySelector('#pg-list'); list.removeAttribute('aria-busy');
+      list.removeAttribute('aria-busy');
       const musicy = (n) => /music|musique|songs|audio|mp3|itunes|cd|album/i.test(n);
-      list.innerHTML = kids.length ? kids.map((k) => {
+      const row = (k) => {
         const path = cur.path ? `${cur.path}/${k.name}` : k.name, on = chosen.has(k.id);
-        return `<div class="pg-row${on ? ' on' : ''}"><label><input type="checkbox" data-pick="${esc(k.id)}" data-path="${esc(path)}" data-name="${esc(k.name)}" ${on ? 'checked' : ''}><span class="x-fold" aria-hidden="true">${musicy(k.name) ? '🎵' : '📁'}</span><span class="x-fname">${esc(k.name)}</span></label>${k.folder.childCount ? `<button class="pg-open" data-open="${esc(k.id)}" data-path="${esc(path)}" data-name="${esc(k.name)}" aria-label="Open ${esc(k.name)}">›</button>` : ''}</div>`;
-      }).join('') : `<p class="x-empty">${failed ? '😬 Couldn’t reach OneDrive. Check your connection and give it another go.<br><button class="x-btn x-ghost x-sm" data-retry style="margin-top:12px">🔄 Try again</button>' : '🦗 Nothing but crickets. No folders in here.'}</p>`;
-      list.onclick = (e) => { if (e.target.closest('[data-retry]')) { render(); return; } const op = e.target.closest('[data-open]'); if (op) { stack.push({ id: op.dataset.open, path: op.dataset.path, name: op.dataset.name }); render(); } };
+        const d = `data-path="${esc(path)}" data-name="${esc(k.name)}" data-drive="${esc(k.drive || '')}"`;
+        const icon = k.drive && (k.shortcut || cur.kind === 'shared') ? '👥' : musicy(k.name) ? '🎵' : '📁';
+        const from = k.from ? `<span class="x-from">from ${esc(k.from)}</span>` : '';
+        return `<div class="pg-row${on ? ' on' : ''}"><label><input type="checkbox" data-pick="${esc(k.id)}" ${d} ${on ? 'checked' : ''}><span class="x-fold" aria-hidden="true">${icon}</span><span class="x-fname">${esc(k.name)}${from}</span></label>${k.count ? `<button class="pg-open" data-open="${esc(k.id)}" ${d} aria-label="Open ${esc(k.name)}">›</button>` : ''}</div>`;
+      };
+      // at the top of your OneDrive: a way in to the folders people shared with you
+      const sharedDoor = !cur.id && !cur.kind && !failed ? `<div class="pg-row pg-door"><button class="pg-doorbtn" data-shared><span class="x-fold" aria-hidden="true">👥</span><span class="x-fname">Shared with you<span class="x-from">Folders family and friends shared with you</span></span><span class="pg-chev" aria-hidden="true">›</span></button></div>` : '';
+      list.innerHTML = locked
+        ? `<div class="x-empty x-lock"><p>🔑 To play music someone shared with you, Amber needs Microsoft’s OK to read shared folders. It only ever reads them. It never changes or deletes anything.</p><button class="x-btn x-primary x-sm" data-wide style="margin-top:14px">👍 Let Amber read shared folders</button></div>`
+        : failed ? `<p class="x-empty">😬 Couldn’t reach OneDrive. Check your connection and give it another go.<br><button class="x-btn x-ghost x-sm" data-retry style="margin-top:12px">🔄 Try again</button></p>`
+        : sharedDoor + (kids.length ? kids.map(row).join('')
+          : `<p class="x-empty">${cur.kind === 'shared' ? '📭 Nothing shared with you yet. Once someone shares a music folder with your Microsoft account, it shows up here. (Sometimes it takes a minute.)' : '🦗 Nothing but crickets. No folders in here.'}</p>`);
+      list.onclick = (e) => {
+        if (e.target.closest('[data-retry]')) { render(); return; }
+        if (e.target.closest('[data-wide]')) { askWide(); return; }
+        if (e.target.closest('[data-shared]')) { stack.push(SHARED); render(); return; }
+        const op = e.target.closest('[data-open]');
+        if (op) { stack.push({ id: op.dataset.open, path: op.dataset.path, name: op.dataset.name, drive: op.dataset.drive || undefined }); render(); }
+      };
       list.onchange = (e) => {
         const cb = e.target.closest('[data-pick]'); if (!cb) return;
-        if (cb.checked) chosen.set(cb.dataset.pick, { id: cb.dataset.pick, path: cb.dataset.path, name: cb.dataset.name }); else chosen.delete(cb.dataset.pick);
+        if (cb.checked && cb.dataset.drive && !canSeeShared()) { cb.checked = false; askWide(); return; }
+        if (cb.checked) chosen.set(cb.dataset.pick, { id: cb.dataset.pick, path: cb.dataset.path, name: cb.dataset.name, ...(cb.dataset.drive ? { drive: cb.dataset.drive } : {}) }); else chosen.delete(cb.dataset.pick);
         cb.closest('.pg-row').classList.toggle('on', cb.checked);
         const go = el.querySelector('#pg-go'); go.disabled = !chosen.size; go.textContent = goLabel();
       };
+      if (resume && cur.kind === 'shared') el.querySelector('h2')?.focus();
     };
     render();
   });
@@ -592,7 +649,7 @@ window.AmberPhone = {
     const lastSync = LS.get('lastSync');
     const mb = (b) => (b / 1e6).toFixed(0) + ' MB';
     const sc = scanState, scanning = sc.phase && !['done', 'error'].includes(sc.phase);
-    const folders = (config?.folders || []).map((f) => `<span class="x-chip">${f.id ? '📁 ' + esc(f.name || f.path) : '☁️ Your whole OneDrive'}</span>`).join('');
+    const folders = (config?.folders || []).map((f) => `<span class="x-chip">${f.id ? (f.drive ? '👥 ' : '📁 ') + esc(f.name || f.path) : '☁️ Your whole OneDrive'}</span>`).join('');
     const n = (x) => (x || 0).toLocaleString();
     const st = libStats || {};
     const ago = (t) => { if (!t) return 'never'; const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : new Date(t).toLocaleDateString(); };
@@ -624,10 +681,10 @@ document.addEventListener('click', async (e) => {
   const ui = () => import('./ui.js');
   if (e.target.closest('[data-x-install]')) { installNow(); return; }
   if (e.target.closest('[data-x-nope]')) { LS.set('installNope', Date.now()); (e.target.closest('.x-install-wrap') || e.target.closest('.x-install'))?.remove(); (await ui()).toast?.('No worries. It’s in Settings if you change your mind 👍'); return; }
-  if (e.target.closest('[data-x-signout]')) { LS.del('tok'); LS.del('config'); LS.del('remote'); LS.del('remoteTag'); await kvSet('token', null); await kvSet('auth', null); for (const k of await caches.keys()) if (/^amberx-(data|art|lyrics)/.test(k)) await caches.delete(k); location.href = BASE; }
+  if (e.target.closest('[data-x-signout]')) { LS.del('tok'); LS.del('scope'); LS.del('config'); LS.del('remote'); LS.del('remoteTag'); await kvSet('token', null); await kvSet('auth', null); for (const k of await caches.keys()) if (/^amberx-(data|art|lyrics)/.test(k)) await caches.delete(k); location.href = BASE; }
   if (e.target.closest('[data-x-sync]')) { await pullState(); (await ui()).toast?.(pending.length ? 'Couldn’t reach OneDrive — will try again soon' : 'Synced'); }
   if (e.target.closest('[data-x-rescan]')) { rescan(); (await ui()).toast?.('Looking for new music — you can keep listening'); setTimeout(() => dispatchEvent(new HashChangeEvent('hashchange')), 300); }
-  if (e.target.closest('[data-x-folders]')) { const f = await folderPicker(); config.folders = f; LS.set('config', config); location.reload(); }
+  if (e.target.closest('[data-x-folders]')) { const f = await folderPicker(); config.folders = f; config.scanV = 0; LS.set('config', config); location.reload(); }
 });
 
 // ------------------------------------------------------------------ start
@@ -657,7 +714,7 @@ document.addEventListener('click', async (e) => {
   }
   try {
     const r = await finishRedirect();
-    if (r?.error && !(r.silent && LS.get('tok')?.access)) return welcome(r.silent ? '' : r.error === 'access_denied' ? 'Sign-in was cancelled.' : `Sign-in didn’t finish (${r.error}).`);
+    if (r?.error && !((r.silent || LS.get('pickResume')) && LS.get('tok')?.access)) return welcome(r.silent ? '' : r.error === 'access_denied' ? 'Sign-in was cancelled.' : `Sign-in didn’t finish (${r.error}).`);
   } catch (e) { return welcome(e.message); }
   if (!clientId() && !TEST) return welcome('This copy of Amber isn’t set up for Microsoft sign-in yet.');
   let tk = await token();
@@ -678,6 +735,7 @@ document.addEventListener('click', async (e) => {
       const folders = await folderPicker();
       config = { folders, created: Date.now() }; LS.set('config', config);
     }
+    if (LS.get('pickResume')) { const f = await folderPicker(); config.folders = f; config.scanV = 0; LS.set('config', config); return location.reload(); }
     if (libBlob) useLibrary(await gunzipJSON(libBlob));
     else {
       const t0 = Date.now();
